@@ -1,0 +1,50 @@
+# ─────────────────────────────────────────────────────────
+# ARGUS LAB stack (branch lab/identity-and-signup) -- optional Docker path.
+# ─────────────────────────────────────────────────────────
+# Reuses the existing central_server FL aggregator image next to the new
+# lab console, on LAB ports, LAB container names and LAB volumes, so it
+# cannot collide with the real stack in docker-compose.yml.
+#
+#   docker compose -p argus-lab -f central_server/docker-compose.lab.yml up -d --build
+#   docker compose -p argus-lab -f central_server/docker-compose.lab.yml down
+#
+#   Lab console:        http://127.0.0.1:8150
+#   Lab FL REST API:    http://127.0.0.1:8190/api/status   (real stack: 8090)
+#   Lab FL gRPC:        127.0.0.1:8180                      (real stack: 8080)
+#
+# The plain-process path (lab/run_signup_demo.ps1) needs no Docker and is
+# the one used for the demo.
+# ─────────────────────────────────────────────────────────
+
+services:
+  lab-console:
+    build:
+      context: ..
+      dockerfile: lab/console/Dockerfile
+    container_name: argus-lab-console
+    ports:
+      - "127.0.0.1:8150:8150"
+    volumes:
+      - argus-lab-console:/data
+    restart: "no"
+
+  lab-fl-aggregator:
+    build:
+      context: ..
+      dockerfile: central_server/Dockerfile
+    container_name: argus-lab-fl-aggregator
+    ports:
+      - "127.0.0.1:8180:8080"   # Flower gRPC
+      - "127.0.0.1:8190:8090"   # REST API + /metrics
+    volumes:
+      - argus-lab-fl-checkpoints:/data/checkpoints
+      - ./central_config.json:/app/central_config.json:ro
+    environment:
+      - ARGUS_MIN_CLIENTS=1
+      - ARGUS_ROUNDS=3
+      - ARGUS_AGGREGATION=robust
+    restart: "no"
+
+volumes:
+  argus-lab-console:
+  argus-lab-fl-checkpoints:

@@ -1,0 +1,7 @@
+# Build context is the repo root; send only what the lab console image copies.
+*
+!src/__init__.py
+!src/identity/privacy.py
+!lab/__init__.py
+!lab/console/
+lab/console/__pycache__

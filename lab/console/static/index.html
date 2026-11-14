@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ARGUS Lab Console</title>
+<link rel="icon" href="data:,">
+<style>
+  /* Single file, no CDN: matches the node dashboard's offline rule. */
+  :root {
+    --bg:#0b0f14; --panel:#121924; --panel-2:#18212f; --line:#243044;
+    --text:#e6edf7; --muted:#8fa3bf; --accent:#4da3ff;
+    --ok:#31d07a; --warn:#ffb020; --danger:#ff4d4f; --lab:#b48cff;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding:12px 18px;
+    background:var(--panel); border-bottom:1px solid var(--line); }
+  h1 { margin:0; font-size:18px; letter-spacing:.14em; }
+  .labtag { font-size:11px; font-weight:700; letter-spacing:.08em; color:var(--lab);
+    border:1px solid var(--lab); border-radius:999px; padding:3px 9px; }
+  .sub { color:var(--muted); font-size:12px; }
+  .spacer { flex:1; }
+  main { max-width:1100px; margin:0 auto; padding:18px 16px 60px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px;
+    padding:18px; margin-bottom:16px; }
+  .auth { max-width:420px; margin:40px auto; }
+  .tabs { display:flex; gap:6px; margin-bottom:14px; }
+  .tab { background:var(--panel-2); color:var(--muted); border:1px solid var(--line);
+    padding:8px 14px; border-radius:8px; cursor:pointer; font-weight:600; }
+  .tab.on { color:var(--text); border-color:var(--accent); }
+  label { display:block; font-size:12px; color:var(--muted); margin:10px 0 4px; }
+  input { width:100%; padding:10px; border-radius:8px; border:1px solid var(--line);
+    background:var(--bg); color:var(--text); font-size:14px; }
+  button.primary { margin-top:14px; width:100%; padding:11px; border:0; border-radius:8px;
+    background:var(--accent); color:#06121f; font-weight:700; cursor:pointer; font-size:14px; }
+  button.small { padding:6px 12px; border-radius:7px; border:1px solid var(--line);
+    background:var(--panel-2); color:var(--text); cursor:pointer; font-size:12px; }
+  button.small.danger { color:var(--danger); }
+  .err { color:var(--danger); font-size:13px; min-height:18px; margin-top:8px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.05em; }
+  .pill { font-size:11px; font-weight:700; padding:3px 8px; border-radius:999px;
+    text-transform:uppercase; letter-spacing:.04em; white-space:nowrap; }
+  .online { color:var(--ok); background:#0f2a1c; } .offline { color:var(--muted); background:var(--panel-2); }
+  .revoked { color:var(--danger); background:#2a1013; }
+  .high { color:#fff; background:var(--danger); } .medium { color:#1a1200; background:var(--warn); }
+  .low { color:var(--ok); background:#0f2a1c; }
+  .fam { color:var(--accent); } .unfam { color:var(--warn); font-weight:700; }
+  .code { font:700 32px ui-monospace, Consolas, monospace; letter-spacing:.12em; color:var(--lab);
+    padding:12px 0; }
+  pre { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px;
+    overflow-x:auto; font-size:12px; color:var(--muted); white-space:pre-wrap; word-break:break-all; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(130px,1fr)); gap:10px; margin-bottom:14px; }
+  .stat { background:var(--panel-2); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  .stat b { display:block; font-size:24px; } .stat span { color:var(--muted); font-size:12px; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .grid2 { display:grid; grid-template-columns: 1fr 2fr; gap:16px; }
+  @media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } .hide-sm { display:none; } }
+  .note { font-size:12px; color:var(--muted); line-height:1.5; }
+  .hidden { display:none; }
+  select { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ARGUS</h1><span class="labtag">LAB PREVIEW</span>
+  <span class="sub" id="orgline"></span>
+  <span class="spacer"></span>
+  <button class="small hidden" id="logout">Sign out</button>
+</header>
+<main>
+  <section id="authView" class="card auth">
+    <div class="tabs">
+      <button class="tab on" data-auth="signup">Create account</button>
+      <button class="tab" data-auth="login">Sign in</button>
+    </div>
+    <form id="authForm" autocomplete="on">
+      <div id="orgField">
+        <label for="org">Organisation / site name</label>
+        <input id="org" name="org" placeholder="e.g. Maple St House" maxlength="64">
+      </div>
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" autocomplete="username" required>
+      <label for="pw">Password (10+ characters)</label>
+      <input id="pw" name="pw" type="password" autocomplete="current-password" required minlength="10">
+      <button class="primary" type="submit" id="authBtn">Create account</button>
+      <div class="err" id="authErr"></div>
+    </form>
+    <p class="note">Lab prototype on a lab port with its own database. Not connected to the live ARGUS nodes.</p>
+  </section>
+
+  <section id="appView" class="hidden">
+    <div class="tabs">
+      <button class="tab on" data-view="nodes">Nodes</button>
+      <button class="tab" data-view="identity">Identity (lab)</button>
+    </div>
+
+    <div id="nodesView">
+      <div class="card">
+        <div class="row"><h3 style="margin:0">Your nodes</h3><span class="spacer"></span>
+          <button class="small" id="addNode">+ Add node</button></div>
+        <div id="claimBox" class="hidden" style="margin-top:14px">
+          <div class="note" id="claimNote">Claim code (single use, expires <span id="claimExp"></span>):</div>
+          <div class="code" id="claimCode"></div>
+          <div class="note">On the node, run:</div>
+          <pre id="claimCmd"></pre>
+        </div>
+        <table style="margin-top:12px"><thead><tr>
+          <th>Name</th><th>State</th><th class="hide-sm">Claimed</th><th class="hide-sm">Last seen</th>
+          <th class="hide-sm">Status</th><th></th></tr></thead>
+          <tbody id="nodeRows"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="identityView" class="hidden">
+      <div class="stats" id="stats"></div>
+      <div class="grid2">
+        <div class="card">
+          <h3 style="margin-top:0">Enrolled people</h3>
+          <p class="note">Names only. Appearance embeddings stay on each node and are never uploaded.</p>
+          <table><thead><tr><th>Name</th><th>Node</th><th>Samples</th></tr></thead>
+            <tbody id="rosterRows"></tbody></table>
+        </div>
+        <div class="card">
+          <div class="row"><h3 style="margin:0">Identity events</h3><span class="spacer"></span>
+            <label for="levelFilter" style="margin:0">Level</label>
+            <select id="levelFilter">
+              <option value="">all</option><option>high</option><option>medium</option><option>low</option>
+            </select></div>
+          <table style="margin-top:10px"><thead><tr>
+            <th>Time</th><th>Who</th><th>Threat</th><th class="hide-sm">Why</th><th class="hide-sm">Node</th></tr></thead>
+            <tbody id="eventRows"></tbody></table>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+(() => {
+  "use strict";
+  // Every server string goes through textContent (no HTML-string
+  // rendering anywhere), so a hostile node or display name cannot inject markup.
+  const $ = (id) => document.getElementById(id);
+  let token = null;
+  try { token = sessionStorage.getItem("argusLabToken"); } catch (_) {}
+  let authMode = "signup", view = "nodes", timer = null;
+
+  function el(tag, text, cls) {
+    const e = document.createElement(tag);
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    if (cls) e.className = cls;
+    return e;
+  }
+  function emptyRow(tbody, cols, msg) {
+    const tr = el("tr"); const td = el("td", msg, "note"); td.colSpan = cols; tr.append(td); tbody.append(tr);
+  }
+  function setToken(t) {
+    token = t;
+    try { t ? sessionStorage.setItem("argusLabToken", t) : sessionStorage.removeItem("argusLabToken"); } catch (_) {}
+  }
+  async function api(path, opts = {}) {
+    const headers = { "Content-Type": "application/json" };
+    if (token) headers.Authorization = "Bearer " + token;
+    const res = await fetch(path, { ...opts, headers });
+    if (res.status === 401 && token) { setToken(null); render(); throw new Error("Session expired"); }
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const d = body.detail;
+      throw new Error(Array.isArray(d) ? d.map((x) => x.msg).join("; ") : (d || res.statusText));
+    }
+    return body;
+  }
+  function ago(iso) {
+    if (!iso) return "never";
+    const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+    if (s < 60) return Math.round(s) + "s ago";
+    if (s < 3600) return Math.round(s / 60) + "m ago";
+    return new Date(iso).toLocaleString();
+  }
+
+  document.querySelectorAll("[data-auth]").forEach((b) => b.addEventListener("click", () => {
+    authMode = b.dataset.auth;
+    document.querySelectorAll("[data-auth]").forEach((x) => x.classList.toggle("on", x === b));
+    $("orgField").classList.toggle("hidden", authMode !== "signup");
+    $("authBtn").textContent = authMode === "signup" ? "Create account" : "Sign in";
+    $("authErr").textContent = "";
+  }));
+  $("authForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    $("authErr").textContent = "";
+    const payload = { email: $("email").value, password: $("pw").value };
+    if (authMode === "signup") payload.org_name = $("org").value;
+    try {
+      const r = await api("/api/" + authMode, { method: "POST", body: JSON.stringify(payload) });
+      setToken(r.token); $("pw").value = ""; render();
+    } catch (e) { $("authErr").textContent = e.message; }
+  });
+  $("logout").addEventListener("click", async () => {
+    try { await api("/api/logout", { method: "POST" }); } catch (_) {}
+    setToken(null); render();
+  });
+
+  $("addNode").addEventListener("click", async () => {
+    const label = "node-" + Math.random().toString(36).slice(2, 6);
+    $("claimBox").classList.remove("hidden");
+    try {
+      const r = await api("/api/nodes/claim-codes", { method: "POST", body: JSON.stringify({ label }) });
+      $("claimCode").textContent = r.code;
+      $("claimExp").textContent = new Date(r.expires_at).toLocaleTimeString();
+      $("claimCmd").textContent = "python -m lab.fake_node --console " + location.origin +
+        " --code " + r.code + " --name " + label;
+    } catch (e) { $("claimCode").textContent = ""; $("claimCmd").textContent = e.message; }
+  });
+
+  async function loadNodes() {
+    const r = await api("/api/nodes");
+    const tb = $("nodeRows"); tb.replaceChildren();
+    if (!r.nodes.length) { emptyRow(tb, 6, "No nodes yet. Click \"Add node\"."); return; }
+    for (const n of r.nodes) {
+      const tr = el("tr");
+      tr.append(el("td", n.name));
+      const st = el("td"); st.append(el("span", n.state, "pill " + n.state)); tr.append(st);
+      tr.append(el("td", ago(n.claimed_at), "hide-sm"), el("td", ago(n.last_seen), "hide-sm"));
+      const s = n.status || {};
+      tr.append(el("td", s.camera ? `${s.camera} · ${s.enrolled ?? 0} enrolled · ${s.embedder ?? ""}` : "-", "hide-sm"));
+      const act = el("td");
+      if (n.state !== "revoked") {
+        const b = el("button", "Revoke", "small danger");
+        b.addEventListener("click", async () => {
+          await api(`/api/nodes/${encodeURIComponent(n.id)}/revoke`, { method: "POST" }); loadNodes();
+        });
+        act.append(b);
+      }
+      tr.append(act); tb.append(tr);
+    }
+  }
+
+  $("levelFilter").addEventListener("change", () => loadIdentity());
+  async function loadIdentity() {
+    const lvl = $("levelFilter").value;
+    const [ev, ro] = await Promise.all([
+      api("/api/identity/events?limit=100" + (lvl ? "&level=" + encodeURIComponent(lvl) : "")),
+      api("/api/identity/roster"),
+    ]);
+    const c = ev.counts, stats = $("stats"); stats.replaceChildren();
+    for (const [k, label] of [["total", "events"], ["unfamiliar", "unfamiliar"], ["familiar", "familiar"], ["high", "high threat"], ["medium", "medium threat"]]) {
+      const d = el("div", null, "stat"); d.append(el("b", c[k] ?? 0), el("span", label)); stats.append(d);
+    }
+    const rr = $("rosterRows"); rr.replaceChildren();
+    if (!ro.people.length) emptyRow(rr, 3, "Nobody enrolled yet.");
+    for (const p of ro.people) {
+      const tr = el("tr"); tr.append(el("td", p.display_name), el("td", p.node_name), el("td", p.n_exemplars ?? "-")); rr.append(tr);
+    }
+    const er = $("eventRows"); er.replaceChildren();
+    if (!ev.events.length) emptyRow(er, 5, "No events yet.");
+    for (const e of ev.events) {
+      const tr = el("tr");
+      tr.append(el("td", e.ts ? new Date(e.ts).toLocaleTimeString() : "-"));
+      const fam = (e.identity || "").startsWith("familiar:");
+      const who = el("td"); who.append(el("span", fam ? e.display_name : "UNFAMILIAR", fam ? "fam" : "unfam"));
+      if (e.similarity !== null && e.similarity !== undefined) who.append(el("span", ` (${Number(e.similarity).toFixed(2)})`, "sub"));
+      tr.append(who);
+      const th = el("td"); th.append(el("span", `${e.level} ${Number(e.threat).toFixed(2)}`, "pill " + e.level)); tr.append(th);
+      tr.append(el("td", e.reason, "hide-sm"), el("td", e.node_name, "hide-sm"));
+      er.append(tr);
+    }
+  }
+
+  document.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => {
+    view = b.dataset.view;
+    document.querySelectorAll("[data-view]").forEach((x) => x.classList.toggle("on", x === b));
+    refresh();
+  }));
+
+  async function refresh() {
+    $("nodesView").classList.toggle("hidden", view !== "nodes");
+    $("identityView").classList.toggle("hidden", view !== "identity");
+    try { view === "nodes" ? await loadNodes() : await loadIdentity(); } catch (e) { /* shown on next tick */ }
+  }
+
+  async function render() {
+    clearInterval(timer);
+    const signedIn = !!token;
+    $("authView").classList.toggle("hidden", signedIn);
+    $("appView").classList.toggle("hidden", !signedIn);
+    $("logout").classList.toggle("hidden", !signedIn);
+    $("orgline").textContent = "";
+    if (!signedIn) return;
+    try {
+      const me = await api("/api/me");
+      $("orgline").textContent = `${me.org_name} · ${me.email}`;
+    } catch (_) { return; }
+    await refresh();
+    timer = setInterval(refresh, 3000);
+  }
+  render();
+})();
+</script>
+</body>
+</html>

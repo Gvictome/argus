@@ -108,3 +108,7 @@ deploy/node.env
 # Ultralytics weights fetched by scripts/compare_detectors.py
 /yolo11n.pt
 /yolo26n.pt
+
+# Lab prototype (lab/identity-and-signup): local venv, models, footage, DBs
+.venv-lab/
+lab_data/

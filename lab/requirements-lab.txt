@@ -1,0 +1,9 @@
+# Lab-only extras for the identity prototype, installed into .venv-lab
+# (created with --system-site-packages on top of the repo's requirements.txt).
+# Never installed on a node by this branch.
+onnxruntime>=1.17       # runs OSNet on the node / desktop (aarch64 wheels exist)
+torchreid==0.2.5        # OSNet definition + weight loading; only needed to export ONNX
+tensorboard             # torchreid imports it at package import time
+gdown>=5.0              # fetches the torchreid model-zoo weights
+onnx>=1.15              # torch.onnx.export
+lap>=0.5.12             # ByteTrack association (ultralytics tracker)
