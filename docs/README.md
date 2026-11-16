@@ -1,5 +1,7 @@
 # ARGUS documentation
 
+**Doing something hands-on? Use the [Quick Start and guides](guides/README.md)** (current as of 2026-11-15).
+
 **Lost? Start at [operations/ACCESS_MAP.md](operations/ACCESS_MAP.md):** machines, URLs, where data lives, where simulations run, and how the parts talk.
 
 Markdown here is the source of truth; `docs/pdf/` holds rendered copies
@@ -8,7 +10,7 @@ Markdown here is the source of truth; `docs/pdf/` holds rendered copies
 | Folder | What is in it | Start with |
 |---|---|---|
 | [reference/](reference/) | The technical reference, ten sections, current. The master PDF is built from it | [01-system-overview.md](reference/01-system-overview.md) |
-| [guides/](guides/) | Eight plain-language guides, one topic each | [01-what-is-argus.md](guides/01-what-is-argus.md) |
+| [guides/](guides/) | **Current how-to guides (2026-11-15)**: node setup, Wi-Fi, dashboard, passwords, labeling, federated rounds, daily ops. The October guides are in `archive/guides-2026-10/` | [Quick Start](guides/README.md) |
 | [operations/](operations/) | Running it: where everything is, quick start, demo runbook, production FL, Hailo, tunnel, hardware | [ACCESS_MAP.md](operations/ACCESS_MAP.md) |
 | [design/](design/) | How the parts are designed and measured: overview, subsystems, federated architecture, threat stage | [OVERVIEW.md](design/OVERVIEW.md) |
 | [research/](research/) | Experiments and data: dataset plan, simulations, detector and threat evaluations | [datasets.md](research/datasets.md) |

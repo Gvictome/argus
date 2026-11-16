@@ -7,9 +7,10 @@ matter, and learns from other nodes without any of them sharing footage.
 
 Senior Design 2026. Showcase 2026-11-22.
 
-> **Work on `feat/threat-detection`.** That branch is the real system.
-> `master` and `main` are older and do not have most of what is described
-> here.
+> **How-to guides (current as of 2026-11-15): [docs/guides/](docs/guides/README.md).**
+> Start with the Quick Start there. The nodes run branch
+> `deploy/demo-2026-11-13` (9d3c92f). `master` and `main` are older and
+> do not have most of what is described here.
 
 ---
 
@@ -36,7 +37,7 @@ camera → motion → YOLOv8n (person / vehicle / animal / package) → threat m
 | Component | Model |
 |---|---|
 | Board | Raspberry Pi 5 (8 GB) |
-| Accelerator | Raspberry Pi AI HAT+ 2 (Hailo-10H, 40 TOPS INT8). Not yet used: needs a `.hef` compiled on x86_64 Linux |
+| Accelerator | Raspberry Pi AI HAT+ 2 (Hailo-10H, 40 TOPS INT8), in use on all three nodes with YOLOv8m (`models/hailo10h/yolov8m_v1.hef`). Setup: [guide 01](docs/guides/01-node-setup.md) |
 | Camera | Raspberry Pi Camera Module 3 |
 | Aggregator | Any laptop (Windows scripts provided) |
 

@@ -1,5 +1,11 @@
 # Setup and Testing on a New Device
 
+> **Superseded for Raspberry Pi nodes (2026-11-15).** To build or run a
+> node, use [guide 01, node setup](../guides/01-node-setup.md) and the
+> [Quick Start](../guides/README.md). The nodes run `deploy/demo-2026-11-13`,
+> not `main`. This page is kept for setting up a development PC and running
+> the test suite.
+
 How to get ARGUS running on a machine that has never had it, or update a
 clone that predates the face recognition work.
 

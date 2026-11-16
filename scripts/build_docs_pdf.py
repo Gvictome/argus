@@ -53,14 +53,15 @@ DEFAULT_DOCS = [
 # one part they need. Rendered with --guides, usually into a shared folder
 # rather than the repo.
 GUIDES = [
-    ("guides/01-what-is-argus", "1 · What ARGUS Is", "The system in plain language"),
-    ("guides/02-set-up-the-pi", "2 · Setting Up the Pi", "From a bare Pi to a running camera"),
-    ("guides/03-run-the-demo", "3 · Running the Demo", "What to run, and what to say"),
-    ("guides/04-the-dashboards", "4 · The Dashboards", "Both screens, and what they show"),
-    ("guides/05-what-it-detects", "5 · What It Detects", "The four classes, and how to test them"),
-    ("guides/06-federated-learning", "6 · How the Learning Works", "Sharing what is learned, not what is seen"),
-    ("guides/07-when-things-break", "7 · When Things Break", "Every failure we hit, and the fix"),
-    ("guides/08-for-developers", "8 · For Developers", "Layout, decisions, and open work"),
+    ("guides/README", "ARGUS Quick Start", "Start here: the guides as of 2026-11-15"),
+    ("guides/01-node-setup", "1 · Node Setup", "From a fresh card to a streaming node"),
+    ("guides/02-wifi-and-network", "2 · Wi-Fi and Networks", "Changing networks and finding a node"),
+    ("guides/03-dashboard-and-nodes", "3 · The Dashboard", "Running the console and adding nodes"),
+    ("guides/04-passwords-and-tokens", "4 · Passwords and Tokens", "Where every login lives"),
+    ("guides/05-labeling", "5 · Labeling", "Swipe, human vs auto labels, how many"),
+    ("guides/06-federated-round", "6 · Federated Rounds", "Running a round and reading the result"),
+    ("guides/07-daily-ops-and-troubleshooting", "7 · Daily Ops", "Shutdown, restarts, heat, logs, Node B"),
+    ("guides/WHAT-CHANGED", "What Changed", "Since the October guides"),
 ]
 
 # The master reference: everything a new team member needs, in reading

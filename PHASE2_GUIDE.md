@@ -1,5 +1,12 @@
 # ARGUS - Phase 2: Federated Learning & AI Optimization
 
+> **Out of date (kept for history).** The commands below (`python -m src.federated.server`,
+> `hailo-all`, `yolo export ... format=hailo`, Prometheus voice commands) are
+> not how ARGUS runs now. For federated rounds use
+> [docs/guides/06-federated-round.md](docs/guides/06-federated-round.md); for the
+> Hailo-10H setup use [docs/guides/01-node-setup.md](docs/guides/01-node-setup.md).
+> Start at the [Quick Start](docs/guides/README.md).
+
 This document outlines the steps to test and run Phase 2 of the ARGUS project, focusing on Federated Learning with Flower and AI optimization for the Raspberry Pi 5.
 
 ## 1. Prerequisites
