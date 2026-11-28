@@ -3,6 +3,7 @@ API Routes for THE EYE
 """
 
 import logging
+import re
 from datetime import datetime
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -203,6 +204,17 @@ async def camera_stream(request: Request, detect_every: int = 3, quality: int = 
     )
 
 
+_RECORDING_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}\.mp4", re.IGNORECASE)
+
+
+def _is_safe_recording_name(filename: str) -> bool:
+    """True for a bare `name.mp4`; rejects paths, traversal and other extensions."""
+    return (
+        _RECORDING_NAME.fullmatch(filename) is not None
+        and Path(filename).name == filename
+    )
+
+
 @router.post("/api/camera/record", tags=["Camera"], dependencies=_PROTECTED)
 async def camera_record(start: bool = True, filename: Optional[str] = None):
     """Start or stop recording"""
@@ -210,6 +222,15 @@ async def camera_record(start: bool = True, filename: Optional[str] = None):
     from datetime import datetime
     from src.camera import camera_service
     from src.config import settings
+
+    # Basename only, ".mp4", no path separators: the name is joined onto
+    # MEDIA_DIR, so "../" or an absolute path would write anywhere (Gate B F2).
+    if start and filename is not None and not _is_safe_recording_name(filename):
+        raise HTTPException(
+            status_code=400,
+            detail="filename must be a plain name like clip.mp4 "
+                   "(letters, digits, _ or -, up to 64 characters, .mp4)",
+        )
 
     if not camera_service.is_initialized:
         raise HTTPException(status_code=503, detail="Camera not initialized")
@@ -416,13 +437,13 @@ def _thermal(request: Request):
     return monitor
 
 
-@router.get("/api/system/thermal", tags=["System"])
+@router.get("/api/system/thermal", tags=["System"], dependencies=_PROTECTED)
 async def thermal_status(request: Request):
     """Current SoC temperature, throttle flags, fan and a 2 h summary."""
     return _thermal(request).status()
 
 
-@router.get("/api/system/thermal/history", tags=["System"])
+@router.get("/api/system/thermal/history", tags=["System"], dependencies=_PROTECTED)
 async def thermal_history(request: Request, minutes: float = 120.0):
     """Samples from the last `minutes` (up to 24 h), oldest first."""
     monitor = _thermal(request)
@@ -431,7 +452,7 @@ async def thermal_history(request: Request, minutes: float = 120.0):
             "samples": monitor.history(minutes)}
 
 
-@router.get("/api/system/thermal.csv", tags=["System"])
+@router.get("/api/system/thermal.csv", tags=["System"], dependencies=_PROTECTED)
 async def thermal_csv(request: Request, minutes: float = 120.0):
     """The same window as CSV, for soak-test records and the poster."""
     monitor = _thermal(request)
@@ -794,7 +815,7 @@ async def get_audit_logs(limit: int = 100):
 
 class ErrorRequest(BaseModel):
     error_message: str
-    auto_fix: bool = False
+    auto_fix: bool = False  # ignored; kept so old clients still validate
 
 
 class ErrorAnalysis(BaseModel):
@@ -804,13 +825,6 @@ class ErrorAnalysis(BaseModel):
     line_number: Optional[int]
     suggested_fix: Optional[str]
     auto_fixable: bool
-
-
-class FixResponse(BaseModel):
-    success: bool
-    action_taken: str
-    output: Optional[str]
-    error: Optional[str]
 
 
 @router.post("/api/errors/analyze", response_model=ErrorAnalysis, tags=["Error Agents"], dependencies=_PROTECTED)
@@ -836,25 +850,8 @@ async def analyze_error(request: ErrorRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.post("/api/errors/fix", response_model=FixResponse, tags=["Error Agents"], dependencies=_PROTECTED)
-async def fix_error(request: ErrorRequest):
-    """
-    Attempt to automatically fix an error
-
-    Only works for errors marked as auto_fixable.
-    Set auto_fix=True to allow the agent to execute fixes.
-    """
-    try:
-        from src.agents.error_router import error_router
-        result = error_router.fix(request.error_message, auto_approve=request.auto_fix)
-        return FixResponse(
-            success=result.success,
-            action_taken=result.action_taken,
-            output=result.output,
-            error=result.error
-        )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+# POST /api/errors/fix was removed for the Gate B review (fix F1): it ran
+# commands built from posted error text. /api/errors/analyze only suggests.
 
 
 @router.get("/api/errors/history", tags=["Error Agents"], dependencies=_PROTECTED)
