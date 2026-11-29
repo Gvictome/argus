@@ -266,23 +266,6 @@ class TrainRequest(BaseModel):
     human_only: bool = False
 
 
-def fit_with_early_stopping(head, Xt, yt, Xv, yv, epochs: int) -> int:
-    """Fit up to `epochs`, keep the weights with the lowest validation loss.
-
-    Validation only: the test rows are never seen here. Returns the epoch
-    kept (0 = the starting weights were best).
-    """
-    best_loss = head.evaluate(Xv, yv)[0]
-    best_w, best_epoch = [a.copy() for a in head.get_weights()], 0
-    for e in range(1, max(1, epochs) + 1):
-        head.fit(Xt, yt, epochs=1, seed=e)
-        loss = head.evaluate(Xv, yv)[0]
-        if loss < best_loss - 1e-6:
-            best_loss, best_w, best_epoch = loss, [a.copy() for a in head.get_weights()], e
-    head.set_weights(best_w)
-    return best_epoch
-
-
 def _train_local_candidate(app, epochs: int, human_only: bool = False):
     from src.federated.head import FederatedHead
 
@@ -297,7 +280,7 @@ def _train_local_candidate(app, epochs: int, human_only: bool = False):
     candidate = FederatedHead(seed=0)
     candidate.set_weights(app.state.fl_head.get_weights())
     t0 = time.perf_counter()
-    fit_with_early_stopping(candidate, Xt, yt, split["Xv"], split["yv"], epochs)
+    candidate.fit(Xt, yt, epochs=epochs)
     path = Path(settings.DATA_DIR) / "fl_local_candidate.npz"
     candidate.save(path)
     return path, round(time.perf_counter() - t0, 2), int(len(Xt))

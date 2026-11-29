@@ -153,32 +153,8 @@ def holdout_split(X, y, seed: int = 0, val_frac: float = 0.2):
     return X[idx[:cut]], y[idx[:cut]], X[idx[cut:]], y[idx[cut:]]
 
 
-# Split of labelled rows, fixed per row by a hash of its id (2026-11-29):
-#   test        20%  touched only for the final before/after report
-#   validation  16%  (20% of the remaining 80%) gate, early stopping
-#   train       64%
-# Each row's hash is an independent uniform draw, so every class lands ~20%
-# in test and ~16% in validation (stratified in expectation). Exact
-# per-class stratification would have to re-rank rows as data arrives,
-# which is the reshuffling this split exists to prevent.
-TEST_FRAC = 0.2
-VAL_FRAC = 0.2   # kept for in_holdout's default: the test share
-VALID_FRAC = 0.2  # share of the non-test part used for validation
-
-
-def _unit(row_id) -> float:
-    digest = hashlib.sha256(str(row_id).encode("utf-8")).digest()
-    return int.from_bytes(digest[:8], "big") / 2.0 ** 64
-
-
-def split_of(row_id) -> str:
-    """"test", "val" or "train" for a row id; never changes."""
-    u = _unit(row_id)
-    if u < TEST_FRAC:
-        return "test"
-    if u < TEST_FRAC + (1.0 - TEST_FRAC) * VALID_FRAC:
-        return "val"
-    return "train"
+# Share of labelled rows kept out of training to judge candidates.
+VAL_FRAC = 0.2
 
 
 def in_holdout(row_id, val_frac: float = VAL_FRAC) -> bool:
@@ -191,7 +167,8 @@ def in_holdout(row_id, val_frac: float = VAL_FRAC) -> bool:
     on the same side forever, however much the store grows. sha256, not
     hash(): Python salts str hashes per process.
     """
-    return _unit(row_id) < val_frac
+    digest = hashlib.sha256(str(row_id).encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "big") / 2.0 ** 64 < val_frac
 
 
 def _to_arrays(rows: List[dict]) -> Tuple[np.ndarray, np.ndarray]:
@@ -373,23 +350,21 @@ class SampleStore:
                          and not is_reviewed(r))]
 
     def labelled_split(self, human_only: bool = False) -> dict:
-        """labelled(), split by row id into train, validation and test.
+        """labelled(), split by row id into train and held-out parts.
 
-        Xt/yt train; Xv/yv validation (the gate, early stopping); Xtest/
-        ytest test, for the final report only. `val_reviewed` and
-        `test_reviewed` mark rows a person reviewed.
+        Same rows as labelled(); `val_reviewed` marks the held-out rows a
+        person reviewed, so the gate can judge on those alone when there
+        are enough of them.
         """
         rows = self._labelled_rows(human_only)
         # Rows from before ids existed fall back to their sequence number.
-        side = [split_of(r.get("id", r.get("n"))) for r in rows]
-        part = {k: [r for r, s in zip(rows, side) if s == k]
-                for k in ("train", "val", "test")}
-        Xt, yt = _to_arrays(part["train"])
-        Xv, yv = _to_arrays(part["val"])
-        Xs, ys = _to_arrays(part["test"])
-        return {"Xt": Xt, "yt": yt, "Xv": Xv, "yv": yv, "Xtest": Xs, "ytest": ys,
-                "val_reviewed": np.array([is_reviewed(r) for r in part["val"]], dtype=bool),
-                "test_reviewed": np.array([is_reviewed(r) for r in part["test"]], dtype=bool)}
+        side = [in_holdout(r.get("id", r.get("n"))) for r in rows]
+        train = [r for r, held in zip(rows, side) if not held]
+        val = [r for r, held in zip(rows, side) if held]
+        Xt, yt = _to_arrays(train)
+        Xv, yv = _to_arrays(val)
+        return {"Xt": Xt, "yt": yt, "Xv": Xv, "yv": yv,
+                "val_reviewed": np.array([is_reviewed(r) for r in val], dtype=bool)}
 
     def recent(self, limit: int = 50) -> List[dict]:
         out = []

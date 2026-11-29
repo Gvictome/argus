@@ -375,9 +375,9 @@ def test_gate_scores_on_reviewed_rows_when_human_only(tmp_path, monkeypatch):
     candidate = tmp_path / "c.npz"
     head.save(candidate)
 
-    from src.federated.store import is_reviewed, split_of
+    from src.federated.store import in_holdout, is_reviewed
 
-    held = [r for r in store._rows if r.get("y") is not None and split_of(r["id"]) == "val"]
+    held = [r for r in store._rows if r.get("y") is not None and in_holdout(r["id"])]
     held_reviewed = sum(1 for r in held if is_reviewed(r))
 
     decision = model_state.accept_candidate(app, candidate, "local-train", human_only=True)
@@ -395,9 +395,7 @@ def test_node_client_trains_only_on_reviewed_rows(tmp_path):
 
     store = labelled_store(tmp_path, 30, 70)
     client = NodeHeadClient(store.path, None, tmp_path / "out", 1, 0, human_only=True)
-    # The round never sees the test rows: those are for the final report.
-    n_test = len(store.labelled_split(human_only=True)["Xtest"])
-    assert len(client.Xt) + len(client.Xv) == 30 - n_test
+    assert len(client.Xt) + len(client.Xv) == 30
     ready = json.loads((tmp_path / "out" / "events.jsonl").read_text(encoding="utf-8").splitlines()[0])
     assert ready["human_only"] is True
     assert ready["labels_reviewed"] == 30 and ready["labels_machine"] == 70
