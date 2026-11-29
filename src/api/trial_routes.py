@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 
 from src.config import settings
 from src.federated import model_state
-from src.federated.features import LABEL_NAMES, N_CLASSES, N_FEATURES
+from src.federated.features import ANOMALY, LABEL_NAMES, N_CLASSES, N_FEATURES
 from src.federated.store import ReviewedLabelConflict
 from src.federated.active import auto_label, score_rows
 from src.federated.suggest import SuggestionStore, generate_suggestions
@@ -392,6 +392,13 @@ async def start_round(body: RoundRequest, request: Request):
         raise HTTPException(
             409, f"only {len(X)} {kind}, need {body.min_samples}")
 
+    _, y_used = st.labelled(human_only=body.human_only)
+    n_anomaly = int((y_used == ANOMALY).sum())
+    logger.info("FL round: anomaly_human_only=%s human_only=%s samples=%d "
+                "anomaly=%d routine=%d",
+                settings.FL_ANOMALY_HUMAN_ONLY, body.human_only, len(y_used),
+                n_anomaly, len(y_used) - n_anomaly)
+
     server = body.server or settings.FL_SERVER_URL
     run_dir = Path(settings.DATA_DIR) / "fl_rounds" / time.strftime("%Y%m%d-%H%M%S")
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -428,7 +435,8 @@ async def start_round(body: RoundRequest, request: Request):
                            body.human_only),
                      daemon=True).start()
     return {"started": True, "server": server, "human_only": body.human_only,
-            "labelled_samples": int(len(X)), "run_dir": str(run_dir)}
+            "labelled_samples": int(len(X)), "run_dir": str(run_dir),
+            "anomaly_human_only": settings.FL_ANOMALY_HUMAN_ONLY}
 
 
 @router.get("/api/federated/round", tags=["Federated"])

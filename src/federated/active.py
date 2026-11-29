@@ -30,7 +30,8 @@ from typing import Iterable, Optional
 
 import numpy as np
 
-from src.federated.features import LABEL_NAMES, N_CLASSES
+from src.config import settings
+from src.federated.features import ANOMALY, LABEL_NAMES, N_CLASSES
 from src.federated.store import AUTO_PREFIX, is_reviewed, machine_prov, provenance
 
 logger = logging.getLogger(__name__)
@@ -111,12 +112,16 @@ def auto_label(store, head, model_version: Optional[str], threshold: float,
             if r.get("y") is None and r["n"] not in skip and not is_reviewed(r)]
     source = f"{AUTO_PREFIX}model:{model_version}@{threshold:g}"
     picked = []
+    skipped_anomaly = 0
     if rows:
         X = np.array([r["x"] for r in rows], dtype=np.float32)
         probas = head.predict_proba(X)
         for r, p in zip(rows, probas):
             best = int(p.argmax())
             if float(p[best]) >= threshold:
+                if best == ANOMALY and settings.FL_ANOMALY_HUMAN_ONLY:
+                    skipped_anomaly += 1  # left unlabelled for human review
+                    continue
                 picked.append((r, best, round(float(p[best]), 4)))
 
     if not dry_run and picked:
@@ -136,6 +141,7 @@ def auto_label(store, head, model_version: Optional[str], threshold: float,
     return {
         "labelled": len(picked),
         "considered": len(rows),
+        "skipped_anomaly": skipped_anomaly,
         "per_label": per_label,
         "threshold": threshold,
         "source": source,

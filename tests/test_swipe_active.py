@@ -170,3 +170,50 @@ def test_label_route_records_swipe_reviewer(tmp_path, monkeypatch):
         "action": "correct", "label": "anomaly",
         "review": {"kind": "staged", "via": "staging:s1"}})
     assert res.status_code == 200 and res.json()["provenance"]["source"] == "staged"
+
+
+# --- anomaly class trains only from human labels ---------------------------
+
+def mixed_store(tmp_path):
+    """Machine routine, machine anomaly, human anomaly, human routine."""
+    store = store_with(tmp_path, 4)
+    store.set_label_by_n(1, 0, prov=machine_prov("auto:x"))
+    store.set_label_by_n(2, ANOMALY, prov=machine_prov("auto:x"))
+    store.set_label_by_n(3, ANOMALY, prov=human_prov(ANOMALY, "blind", source="swipe"))
+    store.set_label_by_n(4, 1, prov=human_prov(1, "blind", source="swipe"))
+    return store
+
+
+def test_labelled_excludes_machine_anomaly_keeps_human_and_routine(tmp_path):
+    _, y = mixed_store(tmp_path).labelled()
+    assert sorted(y.tolist()) == [0, 1, ANOMALY]  # n=1, n=4, n=3; not n=2
+
+
+def test_labelled_human_only_unchanged(tmp_path):
+    _, y = mixed_store(tmp_path).labelled(human_only=True)
+    assert sorted(y.tolist()) == [1, ANOMALY]
+
+
+def test_labelled_setting_off_restores_machine_anomaly(tmp_path, monkeypatch):
+    from src.config import settings
+    monkeypatch.setattr(settings, "FL_ANOMALY_HUMAN_ONLY", False)
+    _, y = mixed_store(tmp_path).labelled()
+    assert sorted(y.tolist()) == [0, 1, ANOMALY, ANOMALY]
+
+
+def test_auto_label_skips_anomaly_and_reports_it(tmp_path):
+    store = store_with(tmp_path, 2)
+    ANOM = [0.01, 0.0, 0.0, 0.0, 0.99]
+    out = auto_label(store, RowHead([SURE, ANOM]), "fl-r1", 0.95)
+    assert out["labelled"] == 1 and out["skipped_anomaly"] == 1
+    assert sum(out["per_label"].values()) == 1
+    assert store.by_n(2)["y"] is None
+
+
+def test_auto_label_setting_off_labels_anomaly(tmp_path, monkeypatch):
+    from src.config import settings
+    monkeypatch.setattr(settings, "FL_ANOMALY_HUMAN_ONLY", False)
+    store = store_with(tmp_path, 1)
+    out = auto_label(store, RowHead([[0.01, 0.0, 0.0, 0.0, 0.99]]), "fl-r1", 0.95)
+    assert out["labelled"] == 1 and out["skipped_anomaly"] == 0
+    assert store.by_n(1)["y"] == ANOMALY

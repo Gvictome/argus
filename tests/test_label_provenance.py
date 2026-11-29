@@ -61,10 +61,15 @@ def test_existing_rows_without_provenance_are_unreviewed_machine(tmp_path):
     assert provenance(unlabelled) is None
 
 
-def test_old_rows_keep_working_for_ordinary_training_and_stay_unchanged_on_disk(tmp_path):
+def test_old_rows_keep_working_for_ordinary_training_and_stay_unchanged_on_disk(tmp_path, monkeypatch):
+    from src.config import settings
     path = legacy_file(tmp_path, [0, 4, None])
     before = path.read_text(encoding="utf-8")
     store = SampleStore(path)
+    # Legacy anomaly rows are unreviewed, so they no longer train by default.
+    X, y = store.labelled()
+    assert len(X) == 1
+    monkeypatch.setattr(settings, "FL_ANOMALY_HUMAN_ONLY", False)
     X, y = store.labelled()
     assert len(X) == 2
     assert store.stats()["provenance"]["machine_unreviewed"] == 2
@@ -336,6 +341,9 @@ def test_api_human_only_training_is_refused_without_enough_reviews(api):
 
 # --- Human-only training and the gate ----------------------------------------
 
+from src.config import settings as SETTINGS  # noqa: E402
+
+
 def labelled_store(tmp_path, reviewed, machine):
     store = SampleStore(tmp_path / "samples.jsonl")
     rng = np.random.default_rng(0)
@@ -348,7 +356,8 @@ def labelled_store(tmp_path, reviewed, machine):
     return store
 
 
-def test_human_only_returns_exactly_the_reviewed_rows(tmp_path):
+def test_human_only_returns_exactly_the_reviewed_rows(tmp_path, monkeypatch):
+    monkeypatch.setattr(SETTINGS, "FL_ANOMALY_HUMAN_ONLY", False)  # old behavior
     store = labelled_store(tmp_path, 30, 70)
     assert len(store.labelled()[0]) == 100
     assert len(store.labelled(human_only=True)[0]) == 30
@@ -359,6 +368,7 @@ def test_gate_scores_on_reviewed_rows_when_human_only(tmp_path, monkeypatch):
     from src.federated.head import FederatedHead
 
     monkeypatch.setattr(model_state.settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(SETTINGS, "FL_ANOMALY_HUMAN_ONLY", False)  # old behavior
     store = labelled_store(tmp_path, 30, 70)
     head = FederatedHead(seed=0)
     app = SimpleNamespace(state=SimpleNamespace(fl_head=head, fl_store=store, fl_model_state=None))

@@ -218,6 +218,9 @@ class Settings:
     FL_MIN_ANOMALY_RECALL: float = 0.5
     # Scheduled rounds train only on labels a person reviewed.
     FL_HUMAN_ONLY: bool = False
+    # The anomaly class trains only from human-reviewed labels; routine
+    # classes may still train on machine labels.
+    FL_ANOMALY_HUMAN_ONLY: bool = True
     FL_TRAINING_DIR: Optional[Path] = None  # set in __post_init__
     # Persisted last-round timestamp. Without this the interval restarts
     # on every reboot and a regularly-restarted host never runs a round.
@@ -293,6 +296,7 @@ class Settings:
             FL_ROUND_INTERVAL_DAYS=int(os.getenv("FL_ROUND_INTERVAL_DAYS", 14)),
             FL_MIN_ANOMALY_RECALL=float(os.getenv("FL_MIN_ANOMALY_RECALL", 0.5)),
             FL_HUMAN_ONLY=os.getenv("FL_HUMAN_ONLY", "false").lower() == "true",
+            FL_ANOMALY_HUMAN_ONLY=os.getenv("FL_ANOMALY_HUMAN_ONLY", "true").lower() == "true",
             # Cameras: "sensor_id:name" comma-separated. The Orin has two
             # CSI connectors, so the demo host runs "0:front,1:back".
             CAMERA_SENSORS=os.getenv("CAMERA_SENSORS", ""),

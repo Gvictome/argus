@@ -35,6 +35,8 @@ from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
+from src.config import settings
+
 from src.federated.features import ANOMALY, LABEL_NAMES, N_CLASSES, N_FEATURES, describe
 
 logger = logging.getLogger(__name__)
@@ -303,9 +305,16 @@ class SampleStore:
 
         human_only keeps rows a person reviewed. A machine suggestion is
         never in here, whatever this flag says: suggestions are not labels.
+
+        With FL_ANOMALY_HUMAN_ONLY (default on), the anomaly class is only
+        trained from reviewed rows even when human_only is False: routine
+        classes may use machine labels, anomaly may not.
         """
+        anomaly_human_only = settings.FL_ANOMALY_HUMAN_ONLY and not human_only
         rows = [r for r in self._rows if r.get("y") is not None
-                and (not human_only or is_reviewed(r))]
+                and (not human_only or is_reviewed(r))
+                and not (anomaly_human_only and r["y"] == ANOMALY
+                         and not is_reviewed(r))]
         if not rows:
             return (np.zeros((0, N_FEATURES), np.float32),
                     np.zeros((0,), np.int64))
