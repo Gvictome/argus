@@ -55,13 +55,26 @@ def main() -> int:
         min_fit_clients=a.clients, min_evaluate_clients=a.clients,
         min_available_clients=a.clients,
     )
+    # strategy._global is the model SENT at the start of a round, so after the
+    # last round it is one round behind. Keep what aggregate_fit returns.
+    from flwr.common import parameters_to_ndarrays
+    final = {}
+    inner = strategy.aggregate_fit
+
+    def aggregate_fit(server_round, results, failures):
+        params, metrics = inner(server_round, results, failures)
+        if params is not None:
+            final["w"] = parameters_to_ndarrays(params)
+        return params, metrics
+
+    strategy.aggregate_fit = aggregate_fit
     log(kind="server_start", address=a.address, clients=a.clients, rounds=a.rounds,
         aggregation=a.aggregation, init=a.init)
     fl.server.start_server(server_address=a.address,
                            config=fl.server.ServerConfig(num_rounds=a.rounds),
                            strategy=strategy)
-    if strategy._global is not None:
-        head.set_weights(strategy._global)
+    if "w" in final:
+        head.set_weights(final["w"])
         head.save(out / "global-final.npz")
     log(kind="server_done")
     return 0
