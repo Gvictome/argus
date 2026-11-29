@@ -30,6 +30,11 @@ def main() -> int:
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--shuffle-labels", action="store_true")
+    ap.add_argument("--kd-mode", choices=("none", "ntd", "kd"), default="none",
+                    help="distil toward the starting (federated) model; see distill.py")
+    ap.add_argument("--beta", type=float, default=1.0)
+    ap.add_argument("--temp", type=float, default=2.0)
+    ap.add_argument("--mu", type=float, default=0.0, help="FedProx proximal weight")
     a = ap.parse_args()
     from src.federated.head import FederatedHead
 
@@ -41,10 +46,20 @@ def main() -> int:
     h = FederatedHead(seed=a.seed)
     if a.init != "untrained":
         h.load(Path(a.init))
+    teacher = None
+    if a.kd_mode != "none" or a.mu > 0:
+        from distill import fit_distill
+        teacher = FederatedHead(seed=a.seed)
+        teacher.set_weights([w.copy() for w in h.get_weights()])
     t0 = time.perf_counter()
     best = (h.evaluate(Xv, yv)[0], [w.copy() for w in h.get_weights()], 0)
     for e in range(1, a.epochs + 1):
-        h.fit(Xt, yt, epochs=1, seed=1000 * a.seed + e)
+        if teacher is None:
+            h.fit(Xt, yt, epochs=1, seed=1000 * a.seed + e)
+        else:
+            fit_distill(h, teacher, Xt, yt, epochs=1, seed=1000 * a.seed + e,
+                        mode=a.kd_mode if a.kd_mode != "none" else "kd",
+                        beta=a.beta if a.kd_mode != "none" else 0.0, temp=a.temp, mu=a.mu)
         loss = h.evaluate(Xv, yv)[0]
         if loss < best[0] - 1e-6:
             best = (loss, [w.copy() for w in h.get_weights()], e)
