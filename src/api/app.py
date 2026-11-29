@@ -13,6 +13,7 @@ from src.config import settings, BASE_DIR
 from src.api.routes import router as api_router
 from src.api.trial_routes import router as trial_router
 from src.api.dashboard_routes import router as dashboard_router
+from src.api.node_routes import router as node_router
 from src.detection.models import ModelManager
 from src.training import LocalTrainer
 from src.federated.client import ArgusFlowerClient
@@ -66,6 +67,8 @@ def create_app() -> FastAPI:
     app.include_router(trial_router)
     # adam9798/argus-dashboard backend contract.
     app.include_router(dashboard_router)
+    # Node controls: streaming on/off and the Wi-Fi switch.
+    app.include_router(node_router)
 
     @app.on_event("startup")
     async def startup_event():
@@ -319,14 +322,11 @@ def create_app() -> FastAPI:
         # recorded nothing. The worker opens the camera on its own thread,
         # so startup never blocks on hardware.
         app.state.detection_worker = None
-        if settings.DETECTION_AUTOSTART:
-            from src.detection.worker import DetectionWorker
-            app.state.detection_worker = DetectionWorker(
-                camera=camera_module.camera_service,
-                detector=detection_service,
-                recorder=app.state.event_recorder,
-            )
-            app.state.detection_worker.start()
+        from src.system.streaming import StreamingController, STATE_FILENAME
+        app.state.streaming = StreamingController(
+            app, Path(settings.DATA_DIR) / STATE_FILENAME)
+        # Builds and starts the worker, unless the last saved state is off.
+        app.state.streaming.apply_at_startup()
 
         # Thermal monitor. Samples the SoC temperature, throttle flags and
         # fan next to the detection rate, so an enclosure soak test is a

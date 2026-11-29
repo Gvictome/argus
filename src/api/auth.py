@@ -162,6 +162,39 @@ async def require_auth(
     return user_id
 
 
+async def require_admin_token(
+    request: Request,
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
+    token: Optional[str] = Query(None),
+) -> str:
+    """
+    Always demands a valid signed-in admin token, even when AUTH_REQUIRED is
+    false. For actions that can strand a node (the Wi-Fi switch): nodes run
+    with auth off on the LAN, and "open" must not mean "anyone on the LAN
+    can change the node's network".
+    """
+    if _security is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication is not initialized",
+        )
+    presented = _extract_token(creds, token)
+    user_id = _security.validate_token(presented) if presented else None
+    if user_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Admin sign-in required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    db = getattr(request.app.state, "db", None)
+    user = db.get_user_by_id(user_id) if db is not None else None
+    if user is None or user.get("role") != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Admin role required")
+    request.state.user_id = user_id
+    return user_id
+
+
 def websocket_authorized(websocket) -> bool:
     """
     The websocket counterpart of `require_auth`.

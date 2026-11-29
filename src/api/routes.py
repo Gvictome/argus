@@ -21,6 +21,13 @@ router = APIRouter()
 _PROTECTED = [Depends(require_auth)]
 
 
+def _require_streaming_on(request: Request) -> None:
+    """503 on every camera-reading route while the node's streaming is off."""
+    ctl = getattr(request.app.state, "streaming", None)
+    if ctl is not None and not ctl.enabled:
+        raise HTTPException(status_code=503, detail="streaming is off")
+
+
 # ============================================================================
 # Models
 # ============================================================================
@@ -113,8 +120,9 @@ async def camera_status():
 
 
 @router.post("/api/camera/init", tags=["Camera"], dependencies=_PROTECTED)
-async def camera_init():
+async def camera_init(request: Request):
     """Initialize the camera"""
+    _require_streaming_on(request)
     from src.camera import camera_service
     success = camera_service.initialize()
     if success:
@@ -135,6 +143,7 @@ async def camera_snapshot(request: Request, annotated: bool = False):
     from fastapi.responses import Response
     from src.camera import camera_service
 
+    _require_streaming_on(request)
     worker = getattr(request.app.state, "detection_worker", None)
     if worker is not None and worker.running:
         frame, detections, _ = worker.latest()
@@ -172,6 +181,7 @@ async def camera_stream(request: Request, detect_every: int = 3, quality: int = 
     from src.detection import detection_service
     from src.detection.stream import stream_annotated_mjpeg
 
+    _require_streaming_on(request)
     # With the background worker running, the stream only draws and encodes
     # what the worker already detected. It never runs the model itself, so
     # a viewer costs no detection time and detection does not need one.
@@ -287,7 +297,7 @@ async def list_cameras():
 
 
 @router.post("/api/cameras/init", tags=["Camera"], dependencies=_PROTECTED)
-async def init_all_cameras():
+async def init_all_cameras(request: Request):
     """
     Open every configured camera.
 
@@ -308,7 +318,8 @@ async def camera_status_by_name(name: str):
 
 
 @router.post("/api/cameras/{name}/init", tags=["Camera"], dependencies=_PROTECTED)
-async def init_camera(name: str):
+async def init_camera(request: Request, name: str):
+    _require_streaming_on(request)
     cam = _require_camera(name)
     if cam.initialize():
         return {"message": f"Camera {name!r} initialized", "status": cam.get_status()}
@@ -316,9 +327,10 @@ async def init_camera(name: str):
 
 
 @router.get("/api/cameras/{name}/snapshot", tags=["Camera"], dependencies=_PROTECTED)
-async def camera_snapshot_by_name(name: str):
+async def camera_snapshot_by_name(request: Request, name: str):
     from fastapi.responses import Response
 
+    _require_streaming_on(request)
     cam = _require_camera(name)
     if not cam.is_initialized:
         raise HTTPException(status_code=503, detail=f"Camera {name!r} not initialized")
@@ -342,6 +354,7 @@ async def camera_stream_by_name(request: Request, name: str, detect_every: int =
     from src.detection import detection_service
     from src.detection.stream import stream_annotated_mjpeg
 
+    _require_streaming_on(request)
     cam = _require_camera(name)
     if not cam.is_initialized:
         raise HTTPException(status_code=503, detail=f"Camera {name!r} not initialized")

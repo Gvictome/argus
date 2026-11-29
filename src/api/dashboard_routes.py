@@ -177,6 +177,11 @@ async def _status_alias(request: Request):
     return build_status(request)
 
 
+def _streaming_enabled(request: Request) -> bool:
+    ctl = getattr(request.app.state, "streaming", None)
+    return ctl.enabled if ctl is not None else True
+
+
 def build_status(request: Request) -> dict:
     """The /api/status body. Called from routes.py so there is one source."""
     fps = 0.0
@@ -209,6 +214,7 @@ def build_status(request: Request) -> dict:
         "accelerator": accelerator,
         "model_version": model_version,
         "nodes_online": int(getattr(request.app.state, "fl_nodes_online", 1)),
+        "streaming": _streaming_enabled(request),
         # Beyond the contract, ignored by the dashboard, useful in curl.
         "node": settings.NODE_NAME,
         "samples": store.stats() if store is not None else None,
