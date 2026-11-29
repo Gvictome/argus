@@ -26,7 +26,6 @@ restart, and needs no schema migration when a field is added.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import threading
@@ -151,33 +150,6 @@ def holdout_split(X, y, seed: int = 0, val_frac: float = 0.2):
     idx = rng.permutation(len(X))
     cut = int(len(X) * (1.0 - val_frac))
     return X[idx[:cut]], y[idx[:cut]], X[idx[cut:]], y[idx[cut:]]
-
-
-# Share of labelled rows kept out of training to judge candidates.
-VAL_FRAC = 0.2
-
-
-def in_holdout(row_id, val_frac: float = VAL_FRAC) -> bool:
-    """Whether a row belongs to the held-out set, decided by its id alone.
-
-    holdout_split permutes by position, so every new labelled row reshuffles
-    the whole split: rows the live model trained on last time land in the
-    next held-out set, the live model is scored on its own training data,
-    and a fresh candidate looks worse than it is. Hashing the id keeps a row
-    on the same side forever, however much the store grows. sha256, not
-    hash(): Python salts str hashes per process.
-    """
-    digest = hashlib.sha256(str(row_id).encode("utf-8")).digest()
-    return int.from_bytes(digest[:8], "big") / 2.0 ** 64 < val_frac
-
-
-def _to_arrays(rows: List[dict]) -> Tuple[np.ndarray, np.ndarray]:
-    if not rows:
-        return (np.zeros((0, N_FEATURES), np.float32),
-                np.zeros((0,), np.int64))
-    X = np.array([r["x"] for r in rows], dtype=np.float32)
-    y = np.array([r["y"] for r in rows], dtype=np.int64)
-    return X, y
 
 
 class SampleStore:
@@ -338,29 +310,17 @@ class SampleStore:
         trained from reviewed rows even when human_only is False: routine
         classes may use machine labels, anomaly may not.
         """
-        return _to_arrays(self._labelled_rows(human_only))
-
-    def _labelled_rows(self, human_only: bool = False) -> List[dict]:
         anomaly_human_only = settings.FL_ANOMALY_HUMAN_ONLY and not human_only
-        return [r for r in self._rows if r.get("y") is not None
+        rows = [r for r in self._rows if r.get("y") is not None
                 and (not human_only or is_reviewed(r))
                 and not (anomaly_human_only and r["y"] == ANOMALY
                          and not is_reviewed(r))]
-
-    def labelled_split(self, human_only: bool = False) -> dict:
-        """labelled(), split by row id into train and held-out parts.
-
-        Same rows as labelled(); `val_reviewed` marks the held-out rows a
-        person reviewed, so the gate can judge on those alone when there
-        are enough of them.
-        """
-        rows = self._labelled_rows(human_only)
-        train = [r for r in rows if not in_holdout(r["id"])]
-        val = [r for r in rows if in_holdout(r["id"])]
-        Xt, yt = _to_arrays(train)
-        Xv, yv = _to_arrays(val)
-        return {"Xt": Xt, "yt": yt, "Xv": Xv, "yv": yv,
-                "val_reviewed": np.array([is_reviewed(r) for r in val], dtype=bool)}
+        if not rows:
+            return (np.zeros((0, N_FEATURES), np.float32),
+                    np.zeros((0,), np.int64))
+        X = np.array([r["x"] for r in rows], dtype=np.float32)
+        y = np.array([r["y"] for r in rows], dtype=np.int64)
+        return X, y
 
     def recent(self, limit: int = 50) -> List[dict]:
         out = []

@@ -375,18 +375,13 @@ def test_gate_scores_on_reviewed_rows_when_human_only(tmp_path, monkeypatch):
     candidate = tmp_path / "c.npz"
     head.save(candidate)
 
-    from src.federated.store import in_holdout, is_reviewed
-
-    held = [r for r in store._rows if r.get("y") is not None and in_holdout(r["id"])]
-    held_reviewed = sum(1 for r in held if is_reviewed(r))
-
     decision = model_state.accept_candidate(app, candidate, "local-train", human_only=True)
     assert decision["human_only"] is True
-    assert decision["val_samples"] == held_reviewed  # ~20% of 30, not of 100
+    assert decision["val_samples"] == 6  # 20% of 30, not of 100
 
     decision = model_state.accept_candidate(app, candidate, "local-train")
     assert decision["human_only"] is False
-    assert decision["val_samples"] == len(held)
+    assert decision["val_samples"] == 20
 
 
 def test_node_client_trains_only_on_reviewed_rows(tmp_path):
