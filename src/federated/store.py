@@ -342,10 +342,8 @@ class SampleStore:
 
     def _labelled_rows(self, human_only: bool = False) -> List[dict]:
         anomaly_human_only = settings.FL_ANOMALY_HUMAN_ONLY and not human_only
-        routine_only = getattr(settings, "FL_ROUTINE_ONLY", False)
         return [r for r in self._rows if r.get("y") is not None
                 and (not human_only or is_reviewed(r))
-                and not (routine_only and r["y"] == ANOMALY)
                 and not (anomaly_human_only and r["y"] == ANOMALY
                          and not is_reviewed(r))]
 
