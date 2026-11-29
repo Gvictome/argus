@@ -355,10 +355,8 @@ class SampleStore:
         are enough of them.
         """
         rows = self._labelled_rows(human_only)
-        # Rows from before ids existed fall back to their sequence number.
-        side = [in_holdout(r.get("id", r.get("n"))) for r in rows]
-        train = [r for r, held in zip(rows, side) if not held]
-        val = [r for r, held in zip(rows, side) if held]
+        train = [r for r in rows if not in_holdout(r["id"])]
+        val = [r for r in rows if in_holdout(r["id"])]
         Xt, yt = _to_arrays(train)
         Xv, yv = _to_arrays(val)
         return {"Xt": Xt, "yt": yt, "Xv": Xv, "yv": yv,

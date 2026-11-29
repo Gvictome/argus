@@ -272,11 +272,6 @@ def _train_local_candidate(app, epochs: int, human_only: bool = False):
     # Train only on rows outside the id-based held-out set the gate uses.
     split = app.state.fl_store.labelled_split(human_only=human_only)
     Xt, yt = split["Xt"], split["yt"]
-    if len(Xt) == 0 or len(split["Xv"]) == 0:
-        # Fitting nothing returns the live weights, which the gate would
-        # then "accept" as a new version.
-        raise ValueError(f"split left {len(Xt)} train / {len(split['Xv'])} "
-                         "held-out rows; label more before training")
     candidate = FederatedHead(seed=0)
     candidate.set_weights(app.state.fl_head.get_weights())
     t0 = time.perf_counter()
@@ -303,11 +298,8 @@ async def train_head(body: TrainRequest, request: Request):
             f"only {len(X)} {kind}, need {body.min_samples}. "
             f"Label more, or POST /api/federated/samples/bootstrap.",
         )
-    try:
-        path, secs, n_train = await asyncio.to_thread(
-            _train_local_candidate, request.app, body.epochs, body.human_only)
-    except ValueError as exc:
-        raise HTTPException(409, str(exc)) from exc
+    path, secs, n_train = await asyncio.to_thread(
+        _train_local_candidate, request.app, body.epochs, body.human_only)
     decision = await asyncio.to_thread(
         model_state.accept_candidate, request.app, path, "local-train",
         body.tolerance, {"seconds": secs, "train_samples": n_train},

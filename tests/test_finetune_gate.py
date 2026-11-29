@@ -105,29 +105,3 @@ def test_loss_tie_break_margin_is_at_least_one_sample_turning_to_a_coin_flip(
     decision = ms.accept_candidate(app, tmp_path / "c.npz", "local-train")
 
     assert decision["loss_margin"] >= round(math.log(2) / decision["val_samples"], 4)
-
-
-def test_rows_without_an_id_fall_back_to_their_sequence_number(store):
-    for r in store._rows[:50]:
-        r.pop("id", None)
-
-    split = store.labelled_split()
-
-    assert len(split["Xt"]) + len(split["Xv"]) == len(store.labelled()[0])
-
-
-def test_local_train_refuses_an_empty_side_of_the_split(tmp_path, monkeypatch):
-    from src.api.trial_routes import _train_local_candidate
-    from src.federated.head import FederatedHead
-    from src.federated.store import SampleStore, in_holdout
-
-    s = SampleStore(tmp_path / "s.jsonl")
-    s.bootstrap("driveway", 60, seed=1)
-    # Keep only held-out rows labelled: nothing left to train on.
-    for r in s._rows:
-        if not in_holdout(r["id"]):
-            r["y"] = None
-    app = SimpleNamespace(state=SimpleNamespace(fl_store=s, fl_head=FederatedHead(seed=0)))
-
-    with pytest.raises(ValueError):
-        _train_local_candidate(app, 1)

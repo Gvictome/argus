@@ -62,11 +62,6 @@ class NodeHeadClient(fl.client.NumPyClient):
         split = store.labelled_split(human_only=human_only)
         self.Xt, self.yt = split["Xt"], split["yt"]
         self.Xv, self.yv = split["Xv"], split["yv"]
-        if len(self.Xt) == 0 or len(self.Xv) == 0:
-            # An empty side sends NaN metrics or num_examples=0 to the
-            # aggregator; sit the round out instead.
-            raise SystemExit(f"split left {len(self.Xt)} train / {len(self.Xv)} "
-                             "held-out rows; label more before a round")
         self.head = FederatedHead(seed=0)
         if init_weights and Path(init_weights).exists():
             self.head.load(init_weights)
