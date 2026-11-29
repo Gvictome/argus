@@ -138,6 +138,16 @@ class FederatedHead:
         rng = np.random.default_rng(seed)
         n = len(X)
         last = 0.0
+        # Class-balanced loss (2026-11-15): rare classes, above all anomaly,
+        # weigh as much as common ones so the head can't just say "routine".
+        # FL_CLASS_WEIGHT=off restores plain cross-entropy.
+        import os
+        cw = np.ones(N_CLASSES, dtype=np.float64)
+        if os.environ.get("FL_CLASS_WEIGHT", "balanced").lower() != "off" and n:
+            counts = np.bincount(y, minlength=N_CLASSES).astype(np.float64)
+            present = counts > 0
+            cw[present] = n / (present.sum() * counts[present])
+            cw = np.clip(cw, 0.0, float(os.environ.get("FL_CLASS_WEIGHT_MAX", "10")))
         for _ in range(max(1, epochs)):
             order = rng.permutation(n)
             for s in range(0, n, batch):
@@ -146,11 +156,13 @@ class FederatedHead:
                 logits, acts = self._forward(xb)
                 p = self._softmax(logits)
                 m = len(idx)
-                last = float(-np.log(np.clip(p[np.arange(m), yb], 1e-12, None)).mean())
+                w = cw[yb]
+                ws = float(w.sum()) or 1.0
+                last = float((w * -np.log(np.clip(p[np.arange(m), yb], 1e-12, None))).sum() / ws)
 
                 g = p
                 g[np.arange(m), yb] -= 1.0
-                g /= m
+                g *= (w / ws)[:, None]
 
                 gW = [None] * len(self.W)
                 gb = [None] * len(self.b)
