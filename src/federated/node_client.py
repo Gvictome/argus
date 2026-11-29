@@ -44,7 +44,7 @@ if str(REPO) not in sys.path:
 import flwr as fl  # noqa: E402
 
 from src.federated.head import FederatedHead  # noqa: E402
-from src.federated.store import SampleStore, holdout_split  # noqa: E402
+from src.federated.store import SampleStore  # noqa: E402
 
 
 class NodeHeadClient(fl.client.NumPyClient):
@@ -57,7 +57,11 @@ class NodeHeadClient(fl.client.NumPyClient):
             raise SystemExit("no human-reviewed labels in the store" if human_only
                              else "no labelled samples in the store")
         counts = store.provenance_counts()
-        self.Xt, self.yt, self.Xv, self.yv = holdout_split(X, y, seed)
+        # Same id-based split as the node's gate, so a row the gate judges
+        # on is never one this round trained on.
+        split = store.labelled_split(human_only=human_only)
+        self.Xt, self.yt = split["Xt"], split["yt"]
+        self.Xv, self.yv = split["Xv"], split["yv"]
         self.head = FederatedHead(seed=0)
         if init_weights and Path(init_weights).exists():
             self.head.load(init_weights)

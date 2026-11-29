@@ -39,18 +39,28 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import threading
 import time
 from pathlib import Path
 from typing import Optional
 
+import numpy as np
+
 from src.config import settings
+from src.federated.features import N_CLASSES
 from src.federated.head import FederatedHead
-from src.federated.store import holdout_split
 
 logger = logging.getLogger(__name__)
 
 _LOCK = threading.Lock()
+
+# Held-out rows a person reviewed needed before the gate judges on those
+# alone. Below this, one human row flips balanced accuracy by a large step,
+# so the gate uses every held-out row and says so (gate_set "all").
+MIN_HUMAN_VAL = 20
+
+LN2 = math.log(2.0)
 
 # Archived versions kept on the node. Each head is under 1 MB, so this is
 # a cap on clutter, not on disk.
@@ -228,11 +238,20 @@ def accept_candidate(app, candidate_path, source: str,
     store = app.state.fl_store
     live: FederatedHead = app.state.fl_head
 
-    X, y = store.labelled(human_only=human_only)
-    if len(X) == 0:
+    split = store.labelled_split(human_only=human_only)
+    Xv, yv = split["Xv"], split["yv"]
+    if len(Xv) == 0:
         return {"accepted": False, "source": source, "human_only": human_only,
-                "reason": "no labelled samples to validate against"}
-    _, _, Xv, yv = holdout_split(X, y, seed=0)
+                "reason": "no held-out labelled samples to validate against"}
+    # Judge on what a person labelled whenever there is enough of it. A
+    # machine label was made by the live model, so scoring the live model
+    # on it is circular: it is right by construction, and any candidate
+    # that learned something new can only look worse.
+    reviewed = split["val_reviewed"]
+    gate_set = "all"
+    if int(reviewed.sum()) >= MIN_HUMAN_VAL:
+        Xv, yv = Xv[reviewed], yv[reviewed]
+        gate_set = "human"
 
     candidate = FederatedHead(seed=0)
     candidate.load(candidate_path)
@@ -243,15 +262,25 @@ def accept_candidate(app, candidate_path, source: str,
 
     ba_delta = proposed["balanced_accuracy"] - current["balanced_accuracy"]
     loss_delta = proposed["loss"] - current["loss"]
-    # Relative to the live loss, with a floor so a near-zero loss does not
-    # make the margin vanishingly small.
-    loss_margin = max(loss_tolerance * current["loss"], 1e-4)
+    # Relative to the live loss, but never below what one held-out sample
+    # going from certain to a coin flip adds to the mean loss (ln 2 / n).
+    # Without that floor a near-zero live loss (0.005 on self-made labels)
+    # rejected any candidate whose loss rose by a rounding error.
+    loss_margin = max(loss_tolerance * current["loss"], LN2 / len(yv))
 
+    # The floor stops a model that misses anomalies from going live. When
+    # the live model is already below it, refusing a candidate that is no
+    # worse protects nothing and freezes the node on the weaker model, so
+    # then the candidate only has to match the live recall.
     recall = proposed.get("anomaly_recall")
-    below_floor = recall is not None and recall < min_anomaly_recall
+    live_recall = current.get("anomaly_recall")
+    below_floor = (recall is not None and recall < min_anomaly_recall
+                   and (first or live_recall is None or recall < live_recall))
     floor_reason = (
         f"candidate anomaly recall {recall} is below the "
         f"{min_anomaly_recall} floor"
+        + ("" if first or live_recall is None
+           else f" and below the live model's {live_recall}")
     )
 
     reason = None
@@ -287,6 +316,10 @@ def accept_candidate(app, candidate_path, source: str,
         "loss_tolerance": loss_tolerance,
         "min_anomaly_recall": min_anomaly_recall,
         "val_samples": int(len(Xv)),
+        "val_human": int(reviewed.sum()),
+        "gate_set": gate_set,
+        "val_per_class": np.bincount(yv, minlength=N_CLASSES).tolist(),
+        "loss_margin": round(loss_margin, 4),
         "human_only": human_only,
         "at": time.time(),
         **(extra or {}),

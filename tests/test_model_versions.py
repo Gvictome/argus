@@ -21,8 +21,17 @@ import pytest
 def store(tmp_path):
     from src.federated.store import SampleStore
 
+    from src.federated.features import ANOMALY
+    from src.federated.store import human_prov
+
     s = SampleStore(tmp_path / "samples.jsonl")
     s.bootstrap("driveway", 1500, seed=3)
+    # Anomaly trains only from human labels (FL_ANOMALY_HUMAN_ONLY), so the
+    # synthetic anomalies count as reviewed; otherwise the anomaly-recall
+    # gate has nothing to measure.
+    for r in list(s._rows):
+        if r.get("y") == ANOMALY:
+            s.set_label(r["id"], ANOMALY, prov=human_prov(ANOMALY, "blind"))
     return s
 
 
@@ -217,7 +226,34 @@ def test_scores_include_anomaly_recall(node, store, tmp_path):
     assert "anomaly_recall" in decision["current"]
 
 
-def test_candidate_below_anomaly_recall_floor_is_rejected(node, store, tmp_path):
+def test_candidate_below_floor_and_below_live_recall_is_rejected(node, store, tmp_path):
+    from src.federated.features import ANOMALY
+    from src.federated.head import FederatedHead
+
+    app, ms = node
+    _, good = _trained(store, tmp_path, "good.npz")
+    ms.accept_candidate(app, good, "federated")
+    # A candidate that never learned anomaly: every anomaly row relabelled
+    # routine. Its recall falls below the live model's.
+    split = store.labelled_split()
+    yt = np.where(split["yt"] == ANOMALY, 0, split["yt"])
+    blind = FederatedHead(seed=0)
+    blind.fit(split["Xt"], yt, epochs=6)
+    blind.save(tmp_path / "blind.npz")
+
+    decision = ms.accept_candidate(app, tmp_path / "blind.npz", "federated",
+                                   min_anomaly_recall=1.01, tolerance=1.0,
+                                   loss_tolerance=1e9)
+
+    assert decision["accepted"] is False
+    assert "anomaly recall" in decision["reason"]
+
+
+def test_floor_does_not_block_a_candidate_no_worse_than_a_live_model_below_it(
+        node, store, tmp_path):
+    """Node C, 2026-11-29: live recall 0.333, candidate 0.333 and better on
+    everything else, refused by the absolute floor. That froze the node on
+    the weaker model without protecting anything."""
     app, ms = node
     _, good = _trained(store, tmp_path, "good.npz")
     ms.accept_candidate(app, good, "federated")
@@ -225,8 +261,7 @@ def test_candidate_below_anomaly_recall_floor_is_rejected(node, store, tmp_path)
     decision = ms.accept_candidate(app, good, "federated",
                                    min_anomaly_recall=1.01)
 
-    assert decision["accepted"] is False
-    assert "anomaly recall" in decision["reason"]
+    assert decision["accepted"] is True
 
 
 def test_first_model_must_also_clear_the_floor(node, store, tmp_path):

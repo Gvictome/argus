@@ -268,10 +268,10 @@ class TrainRequest(BaseModel):
 
 def _train_local_candidate(app, epochs: int, human_only: bool = False):
     from src.federated.head import FederatedHead
-    from src.federated.store import holdout_split
 
-    X, y = app.state.fl_store.labelled(human_only=human_only)
-    Xt, yt, _, _ = holdout_split(X, y, seed=0)
+    # Train only on rows outside the id-based held-out set the gate uses.
+    split = app.state.fl_store.labelled_split(human_only=human_only)
+    Xt, yt = split["Xt"], split["yt"]
     candidate = FederatedHead(seed=0)
     candidate.set_weights(app.state.fl_head.get_weights())
     t0 = time.perf_counter()
