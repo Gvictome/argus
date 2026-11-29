@@ -22,7 +22,9 @@ STATE_DIR="${ARGUS_STATE_DIR:-/var/lib/argus}"
 STATUS="$STATE_DIR/wifi-status.json"
 KEYFILE_DIR="/etc/NetworkManager/system-connections"
 CONNECT_TIMEOUT=90
-DEADMAN_AFTER=150
+# Must exceed the worst case of the main run: nmcli --wait 60 + CONNECT_TIMEOUT
+# + slack, or the timer could undo a switch that is about to succeed.
+DEADMAN_AFTER=240
 SELF="$(readlink -f "$0")"
 
 log() { logger -t argus-wifi -- "$*" || true; }
@@ -61,7 +63,18 @@ fall_back() {
     local reason="$1"
     log "falling back to '${OLD_PROFILE:-}' ($reason)"
     if [ -n "${NEW_PROFILE:-}" ] && profile_exists "$NEW_PROFILE"; then
-        nmcli connection modify "$NEW_PROFILE" connection.autoconnect no || true
+        if [ "$reason" = "auth failed" ]; then
+            # The network is here and refused the password: never retry it.
+            nmcli connection modify "$NEW_PROFILE" connection.autoconnect no || true
+        else
+            # Usually the new network is simply not in range yet (Gio stages
+            # the next site's Wi-Fi before moving the node). Keep it saved
+            # with autoconnect ON and a priority BELOW the old profile: the old
+            # network still wins wherever it is in range, and at the new site
+            # NetworkManager joins the new one by itself.
+            nmcli connection modify "$NEW_PROFILE" connection.autoconnect yes \
+                connection.autoconnect-priority "$(( ${OLD_PRIO:-0} - 1 ))" || true
+        fi
     fi
     if [ -z "${OLD_PROFILE:-}" ]; then
         write_status error "$reason; no previous Wi-Fi profile to restore"

@@ -20,7 +20,7 @@ Installs `/usr/local/sbin/argus-wifi-switch` (root:root 755), creates
    with an argument list (no shell). The API never sees or logs the password again.
 2. The helper (root) checks the path and ownership, reads and deletes the
    request, records the active Wi-Fi profile (e.g. `netplan-wlan0-<SSID>`) and
-   arms a systemd dead-man timer (`argus-wifi-fallback-<job>`, 150 s) that
+   arms a systemd dead-man timer (`argus-wifi-fallback-<job>`, 240 s) that
    re-activates that profile even if the helper dies.
 3. It writes the new profile `argus-wifi-<ssid>` as a root-only NetworkManager
    keyfile (priority just below the old profile) and brings it up on wlan0. The
@@ -84,3 +84,15 @@ Option 2, NetworkManager keyfile at
 
 Boot the node; it joins that network. Change the uuid if you add several.
 Delete the profile afterwards if it was only for recovery.
+
+## Moving a node to another site (staging the next network)
+
+Before a move, the next site's Wi-Fi is usually out of range, so a switch
+attempt falls back to the current network. That is expected and safe: the new
+profile is KEPT with autoconnect on and a priority just below the current
+profile. The current network still wins wherever it is in range; at the new
+site the current network is gone and NetworkManager joins the new one by
+itself. Only an "auth failed" result (the network was in range and refused the
+password) disables the new profile. A wrong password for an out-of-range
+network cannot be detected before the move, so double-check it, and keep the
+offline fallbacks below in mind.
