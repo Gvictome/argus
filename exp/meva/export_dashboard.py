@@ -1,6 +1,6 @@
 """Compile every experiment step into one file for the console + a Markdown report (PC).
 
-    python exp/meva/export_dashboard.py <results dir> <cycle res dir> <out.json> <out.md>
+    python exp/meva/export_dashboard.py <results dir> <cycle res dir> <out.json> <out.md> [<distill cycle res dir>]
 
 Per node: majority, untrained, fl-r1 (before), shuffled labels, local MEVA,
 local COCO, then each cycle's federated (F) and local fine-tune (L) step,
@@ -41,7 +41,10 @@ def seeded(runs: list) -> dict:
 
 def main() -> int:
     R, CY, out_json, out_md = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4])
+    KD = Path(sys.argv[5]) if len(sys.argv) > 5 else None
     cycles = sorted({int(p.name.split("-")[0][1:]) for p in (CY / "A").glob("c*-s0-meva.json")})
+    kd_cycles = (sorted({int(p.name.split("-")[0][1:]) for p in (KD / "A").glob("c*-s0-meva.json")})
+                 if KD and (KD / "A").exists() else [])
     nodes = {}
     for n in "ABC":
         cmp_ = {t: json.load(open(R / f"compare-{n}" / f"test-{t}.json")) for t in TESTS}
@@ -59,6 +62,12 @@ def main() -> int:
         for c in cycles:
             for k, lab in (("F", f"Federated {c}"), ("L", f"Local fine-tune {c}")):
                 steps.append((f"{k}{c}", lab, {t: seeded([cyc[(c, s, t)][k] for s in range(5)]) for t in TESTS}))
+        for c in kd_cycles:
+            kdr = {(s, t): json.load(open(KD / n / f"c{c}-s{s}-{t}.json"))["results"] for s in range(5) for t in TESTS}
+            for k, lab in (("F", f"Distill: federated {c}"), ("L", f"Distill: fine-tune {c}")):
+                if c == 1 and k == "F":
+                    continue  # same models as the plain run's Federated 1 (paired)
+                steps.append((f"KD{k}{c}", lab, {t: seeded([kdr[(s, t)][k] for s in range(5)]) for t in TESTS}))
         nodes[n] = {"test_per_class": {t: cmp_[t]["test_per_class"] for t in TESTS},
                     "steps": [{"key": k, "label": lab, "results": res} for k, lab, res in steps]}
 
@@ -67,6 +76,17 @@ def main() -> int:
         def rec(t, st=st):
             return st["results"].get(t, {}).get("recall", {}).get("vehicle")
         a_vehicle.append({"step": st["label"], "coco": rec("coco"), "own": rec("own")})
+
+    distill = None
+    if kd_cycles:
+        last = max(kd_cycles)
+        distill = {
+            "settings": "Full distillation toward the federated model (KL on softened outputs, weight 1, temperature 1) + FedProx proximal term 0.01, chosen on validation only. FedNTD (not-true) distillation was also tried and did not keep Node A's vehicles on validation.",
+            # Same cycle number on both sides, so the comparison is like for like.
+            "plain_key": f"L{last}", "distill_key": f"KDL{last}",
+            "plain_fed_key": f"F{last}", "distill_fed_key": f"KDF{last}",
+            "cycles_done": last,
+        }
 
     doc = {
         "generated_at": time.strftime("%Y-%m-%d %H:%M"),
@@ -79,6 +99,7 @@ def main() -> int:
         "tests": TESTS,
         "nodes": nodes,
         "a_vehicle": a_vehicle,
+        "distill": distill,
     }
     out_json.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
 
