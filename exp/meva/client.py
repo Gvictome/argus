@@ -29,6 +29,7 @@ def main() -> int:
     ap.add_argument("--address", required=True)
     ap.add_argument("--node-name", required=True)
     ap.add_argument("--epochs", type=int, default=4)
+    ap.add_argument("--seed", type=int, default=0, help="varies the local shuffling per run")
     a = ap.parse_args()
     import flwr as fl
     from src.federated.head import FederatedHead
@@ -58,7 +59,7 @@ def main() -> int:
             head.set_weights(parameters)
             Client.rnd += 1
             t0 = time.perf_counter()
-            m = head.fit(Xt, yt, epochs=a.epochs, seed=Client.rnd)
+            m = head.fit(Xt, yt, epochs=a.epochs, seed=1000 * a.seed + Client.rnd)
             loss, acc = head.evaluate(Xv, yv)
             bal = head.balanced_accuracy(Xv, yv)
             log(kind="fit", round=Client.rnd, secs=round(time.perf_counter() - t0, 2),
