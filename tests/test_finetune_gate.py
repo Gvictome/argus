@@ -131,3 +131,19 @@ def test_local_train_refuses_an_empty_side_of_the_split(tmp_path, monkeypatch):
 
     with pytest.raises(ValueError):
         _train_local_candidate(app, 1)
+
+
+def test_routine_only_keeps_anomaly_out_of_training_and_the_gate(store, monkeypatch):
+    from src.federated import store as store_mod
+    from src.federated.features import ANOMALY
+    from src.federated.store import human_prov
+
+    for r in list(store._rows)[:40]:
+        store.set_label(r["id"], ANOMALY, prov=human_prov(ANOMALY, "blind"))
+    assert (store.labelled()[1] == ANOMALY).any()
+
+    monkeypatch.setattr(store_mod.settings, "FL_ROUTINE_ONLY", True)
+    split = store.labelled_split()
+
+    assert not (store.labelled()[1] == ANOMALY).any()
+    assert not (split["yt"] == ANOMALY).any() and not (split["yv"] == ANOMALY).any()
