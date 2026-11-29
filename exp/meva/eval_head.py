@@ -37,7 +37,9 @@ def main() -> int:
     parts = load(Path(a.data))
     Xs, ys = parts["test"]
     _, yt = parts["train"]
-    majority = int(np.bincount(yt).argmax())
+    # A test-only file (the node's own camera events) has no train split:
+    # its majority baseline then comes from the test labels themselves.
+    majority = int(np.bincount(yt if len(yt) else ys).argmax())
     out = {"data": a.data, "test_per_class": counts(ys), "results": {}}
 
     def scored(pred):
