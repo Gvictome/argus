@@ -206,7 +206,9 @@ class TestWifiValidation:
         r = node.post("/api/node/wifi", json={"ssid": ssid, "password": password},
                       headers=_admin_headers(node))
         assert r.status_code == 422
-        assert launched == []
+        # Only the sudo helper matters; background threads (thermal monitor
+        # running vcgencmd) may launch their own processes during the test.
+        assert [a for a in launched if a and a[0] and a[0][0] == "sudo"] == []
         if len(password) >= 8:
             assert password not in r.text
 
