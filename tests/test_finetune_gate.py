@@ -62,8 +62,20 @@ def test_train_and_held_out_are_disjoint_and_cover_every_label(store):
     X, _ = store.labelled()
     split = store.labelled_split()
 
-    assert len(split["Xt"]) + len(split["Xv"]) == len(X)
+    assert len(split["Xt"]) + len(split["Xv"]) + len(split["Xtest"]) == len(X)
     assert not (_ids(split["Xt"]) & _ids(split["Xv"]))
+    assert not (_ids(split["Xt"]) & _ids(split["Xtest"]))
+    assert not (_ids(split["Xv"]) & _ids(split["Xtest"]))
+
+
+def test_split_shares_are_about_64_16_20():
+    from collections import Counter
+    from src.federated.store import split_of
+
+    c = Counter(split_of(f"id-{i}") for i in range(20000))
+
+    assert abs(c["test"] / 20000 - 0.20) < 0.015
+    assert abs(c["val"] / 20000 - 0.16) < 0.015
 
 
 def test_gate_uses_machine_and_human_rows_until_enough_are_reviewed(node, store, tmp_path):
@@ -81,10 +93,10 @@ def test_gate_uses_machine_and_human_rows_until_enough_are_reviewed(node, store,
 
 def test_gate_judges_on_human_rows_once_there_are_enough(node, store, tmp_path):
     from src.federated.head import FederatedHead
-    from src.federated.store import human_prov, in_holdout
+    from src.federated.store import human_prov, split_of
 
     app, ms = node
-    held = [r for r in store._rows if r.get("y") is not None and in_holdout(r["id"])]
+    held = [r for r in store._rows if r.get("y") is not None and split_of(r["id"]) == "val"]
     for r in held[:ms.MIN_HUMAN_VAL]:
         store.set_label(r["id"], r["y"], prov=human_prov(r["y"], "blind"))
     FederatedHead(seed=0).save(tmp_path / "c.npz")
@@ -113,19 +125,19 @@ def test_rows_without_an_id_fall_back_to_their_sequence_number(store):
 
     split = store.labelled_split()
 
-    assert len(split["Xt"]) + len(split["Xv"]) == len(store.labelled()[0])
+    assert len(split["Xt"]) + len(split["Xv"]) + len(split["Xtest"]) == len(store.labelled()[0])
 
 
 def test_local_train_refuses_an_empty_side_of_the_split(tmp_path, monkeypatch):
     from src.api.trial_routes import _train_local_candidate
     from src.federated.head import FederatedHead
-    from src.federated.store import SampleStore, in_holdout
+    from src.federated.store import SampleStore, split_of
 
     s = SampleStore(tmp_path / "s.jsonl")
     s.bootstrap("driveway", 60, seed=1)
-    # Keep only held-out rows labelled: nothing left to train on.
+    # Keep only non-train rows labelled: nothing left to train on.
     for r in s._rows:
-        if not in_holdout(r["id"]):
+        if split_of(r["id"]) == "train":
             r["y"] = None
     app = SimpleNamespace(state=SimpleNamespace(fl_store=s, fl_head=FederatedHead(seed=0)))
 
