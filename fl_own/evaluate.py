@@ -31,17 +31,21 @@ def main() -> int:
     ap.add_argument("out")
     ap.add_argument("models", nargs="+")
     ap.add_argument("--shuffled-from")
+    ap.add_argument("--on", choices=("test", "val"), default="test",
+                    help="val: score on the validation splits instead (for choosing settings; never test)")
     a = ap.parse_args()
     d = Path(a.data)
     own = np.load(d / "own.npz")
     coco = np.load(d / "coco.npz")
     human = np.load(d / "human.npz") if (d / "human.npz").exists() else None
 
-    cte = coco["split"] == "test"
-    ote = own["split"] == "test"
+    cte = coco["split"] == a.on
+    ote = own["split"] == a.on
+    if a.on == "val":
+        ote = ote & (own["conf"] >= CONF_MIN)
     tests = {"coco": (coco["emb"][cte], coco["y"][cte], coco["group"][cte]),
              "own": (own["emb"][ote], own["yolo"][ote], own["block"][ote])}
-    if human is not None:
+    if human is not None and a.on == "test":
         tests["human"] = (human["emb"], human["y"], human["block"])
     ok = own["conf"] >= CONF_MIN
     tr = (own["split"] == "train") & ok
