@@ -26,13 +26,48 @@ REPO = HERE.parent
 sys.path.insert(0, str(HERE))
 from round_report import verdict  # noqa: E402
 
-CONSOLE = "http://10.0.0.139:3004/api/fl/live/runner"
-TOKEN = Path(r"C:\Users\colab\ARGUS\round2\runner-token.txt").read_text().strip()
-KEY = r"C:\Users\colab\.ssh\id_ed25519_argus"
-VPY = r"C:\Users\colab\ARGUS\fl-server-venv\Scripts\python.exe"
-START_MODEL = Path(r"C:\Users\colab\ARGUS\fl-own\saved\round1-fedavg-distill10\global.npz")
-LIVE = Path(r"C:\Users\colab\ARGUS\fl-own\live")
-NODES = {"A": "admin@10.0.0.140", "B": "admin@10.0.0.128", "C": "argus3@10.0.0.139"}
+# Network addresses (and optional paths) live in live_runner.config.json next to this
+# file, so a new site (e.g. FAU) only means editing that file. Missing keys fall back
+# to these home defaults, so with no config file the runner behaves exactly as before.
+CONFIG_FILE = HERE / "live_runner.config.json"
+DEFAULTS = {
+    "console_url": "http://10.0.0.139:3004/api/fl/live/runner",
+    "flower_server": "10.0.0.99:8080",
+    "nodes": {"A": "admin@10.0.0.140", "B": "admin@10.0.0.128", "C": "argus3@10.0.0.139"},
+    "token_file": r"C:\Users\colab\ARGUS\round2\runner-token.txt",
+    "ssh_key": r"C:\Users\colab\.ssh\id_ed25519_argus",
+    "server_python": r"C:\Users\colab\ARGUS\fl-server-venv\Scripts\python.exe",
+    "start_model": r"C:\Users\colab\ARGUS\fl-own\saved\round1-fedavg-distill10\global.npz",
+    "live_dir": r"C:\Users\colab\ARGUS\fl-own\live",
+}
+
+
+def load_config(path: Path = CONFIG_FILE) -> dict:
+    """Home defaults overlaid with the JSON config (if present); fails fast on bad values."""
+    user = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
+    unknown = set(user) - set(DEFAULTS) - {"_comment"}
+    if unknown:
+        raise SystemExit(f"{path.name}: unknown keys {sorted(unknown)}")
+    cfg = {**DEFAULTS, **{k: v for k, v in user.items() if k in DEFAULTS}}
+    host, _, port = str(cfg["flower_server"]).rpartition(":")
+    if not host or not port.isdigit():
+        raise SystemExit(f"{path.name}: flower_server must be host:port, got {cfg['flower_server']!r}")
+    nodes = cfg["nodes"]
+    if not isinstance(nodes, dict) or not nodes or not all(isinstance(v, str) and "@" in v for v in nodes.values()):
+        raise SystemExit(f"{path.name}: nodes must map a name to user@host, got {nodes!r}")
+    return cfg
+
+
+CFG = load_config()
+CONSOLE = CFG["console_url"]
+FLOWER = CFG["flower_server"]                       # what the node clients connect to
+FLOWER_PORT = int(FLOWER.rpartition(":")[2])        # the PC server listens on 0.0.0.0:<this>
+NODES = dict(CFG["nodes"])
+TOKEN = Path(CFG["token_file"]).read_text().strip()
+KEY = CFG["ssh_key"]
+VPY = CFG["server_python"]
+START_MODEL = Path(CFG["start_model"])
+LIVE = Path(CFG["live_dir"])
 LABEL = {"coco": "COCO photos (truth)", "own": "own camera (agreement with YOLO)", "human": "human labels (truth)"}
 
 
@@ -73,7 +108,7 @@ def disk() -> dict:
     return out
 
 
-def port_free(port=8080) -> bool:
+def port_free(port: int = FLOWER_PORT) -> bool:
     with socket.socket() as s:
         return s.connect_ex(("127.0.0.1", port)) != 0
 
@@ -100,7 +135,29 @@ def client_state(node: str, rundir: str) -> dict:
     return st
 
 
+def latest_global() -> tuple[int, Path]:
+    """(round number, model) of the newest finished round. Round 1 is the saved model;
+    every finished live run (global-final.npz + results) is the next round in time order.
+    rounds.json in LIVE records the chain so the dashboard can list every round."""
+    rnd, model = 1, START_MODEL
+    for d in sorted(LIVE.glob("run-*")):
+        if (d / "global-final.npz").exists() and all((d / f"results-{n}.json").exists() for n in NODES):
+            rnd, model = rnd + 1, d / "global-final.npz"
+    return rnd, model
+
+
+def record_round(rnd: int, run_id: str, out: Path, prev: Path) -> None:
+    f = LIVE / "rounds.json"
+    rounds = json.loads(f.read_text()) if f.exists() else []
+    rounds = [r for r in rounds if r.get("round") != rnd]
+    rounds.append({"round": rnd, "runId": run_id, "dir": str(out), "startedFrom": str(prev),
+                   "finished": time.strftime("%Y-%m-%d %H:%M")})
+    f.write_text(json.dumps(sorted(rounds, key=lambda r: r["round"]), indent=1), encoding="utf-8")
+
+
 def run_round(run_id: str) -> None:
+    prev_round, start_model = latest_global()
+    rnd = prev_round + 1
     out = LIVE / f"run-{run_id}"
     out.mkdir(parents=True, exist_ok=True)
     rundir = f"~/argus-fl/runs/live-{run_id}"
@@ -110,25 +167,37 @@ def run_round(run_id: str) -> None:
         except Exception as exc:
             return post(phase="error", error=f"Cannot reach Node {n} or its training data: {exc}")
     if not port_free():
-        return post(phase="error", error="Port 8080 on the PC is already in use (another server running?).")
+        return post(phase="error", error=f"Port {FLOWER_PORT} on the PC is already in use (another server running?).")
     log = open(out / "server.log", "w", encoding="utf-8")
     server = subprocess.Popen([VPY, str(REPO / "fl_own" / "server.py"), "--aggregation", "fedavg", "--init",
-                               str(START_MODEL), "--rounds", "1", "--out", str(out)],
+                               str(start_model), "--rounds", "1", "--out", str(out),
+                               "--address", f"0.0.0.0:{FLOWER_PORT}"],
                               cwd=str(REPO), stdout=log, stderr=subprocess.STDOUT)
     time.sleep(4)
     if server.poll() is not None:
         return post(phase="error", error="The Flower server on the PC exited at start: "
                     + (out / "server.log").read_text(errors="replace")[-300:])
-    post(phase="waiting", message="Flower server up on the PC (10.0.0.99:8080), starting the node clients",
-         server={"status": "listening", "round": 1})
-    launch = (f"cd ~/argus && mkdir -p {rundir} && PYTHONPATH=$HOME/argus setsid nohup .venv/bin/python "
-              f"~/argus-fl/code/client.py own {{n}} ~/argus-fl/data {rundir} --address 10.0.0.99:8080 "
-              f"--epochs 30 --beta 10 > {rundir}/client.out 2>&1 < /dev/null & echo started")
+    post(phase="waiting", message=f"Round {rnd}: Flower server up on the PC ({FLOWER}), starting from "
+                                  f"the round {prev_round} model, starting the node clients",
+         server={"status": "listening", "round": rnd})
+    # Only the client itself goes to the background, inside a subshell with every fd
+    # redirected, so SSH returns at once (backgrounding the whole cd && mkdir && ...
+    # chain kept the SSH channel open until training ended and tripped the timeout).
+    launch = (f"cd ~/argus && mkdir -p {rundir} && (PYTHONPATH=$HOME/argus setsid nohup .venv/bin/python "
+              f"~/argus-fl/code/client.py own {{n}} ~/argus-fl/data {rundir} --address {FLOWER} "
+              f"--epochs 30 --beta 10 > {rundir}/client.out 2>&1 < /dev/null &) && echo started")
+    started = []
     for n in NODES:
         try:
-            ssh(n, launch.format(n=n), 20)
+            ssh(n, launch.format(n=n), 45)
+            started.append(n)
         except Exception as exc:
             server.kill()
+            for m in started:  # don't leave orphan clients on the nodes that did start
+                try:
+                    ssh(m, f"pkill -f 'client.py own {m} .*live-{run_id}'; true", 15)
+                except Exception:
+                    pass
             return post(phase="error", error=f"Could not start the client on Node {n}: {exc}")
     t0 = time.time()
     while server.poll() is None:
@@ -139,43 +208,61 @@ def run_round(run_id: str) -> None:
         phase = "aggregating" if all(v.get("sent") for v in nodes.values()) else (
             "training" if any(v.get("train") for v in nodes.values()) else "waiting")
         tail = (out / "server.log").read_text(errors="replace").splitlines()[-12:]
-        post(phase=phase, nodes=nodes, server={"status": "running", "round": 1, "log": tail}, disk=disk())
+        post(phase=phase, nodes=nodes, server={"status": "running", "round": rnd, "log": tail}, disk=disk())
         time.sleep(3)
     nodes = {n: client_state(n, rundir) for n in NODES}
     if not (out / "global-final.npz").exists():
         return post(phase="error", nodes=nodes, error="The round ended without a new global model; see the server log.")
-    post(phase="scoring", nodes=nodes, server={"status": "finished", "round": 1,
+    post(phase="scoring", nodes=nodes, server={"status": "finished", "round": rnd,
                                                "log": (out / "server.log").read_text(errors="replace").splitlines()[-12:]},
-         message="New global model received. Scoring base, round 1 and round 2 on every node")
+         message=f"New global model received. Scoring base, round {prev_round} and round {rnd} on every node")
+    pk, nk = f"round{prev_round}", f"round{rnd}"
     rows, summary = [], []
     for n in NODES:
         try:
-            subprocess.run(["scp", "-q", "-i", KEY, str(out / "global-final.npz"),
-                            f"{NODES[n]}:argus-fl/models/round2.npz"], check=True, timeout=60)
+            for src, name in ((start_model, pk), (out / "global-final.npz", nk)):
+                subprocess.run(["scp", "-q", "-i", KEY, str(src), f"{NODES[n]}:argus-fl/models/{name}.npz"],
+                               check=True, timeout=60)
             ssh(n, "mkdir -p ~/argus-fl/results && cd ~/argus && PYTHONPATH=$HOME/argus nice -n 10 .venv/bin/python ~/argus-fl/code/evaluate.py "
-                   "~/argus-fl/data ~/argus-fl/results/live-round2.json base=$HOME/argus-fl/models/base.npz "
-                   "round1=$HOME/argus-fl/models/current-global.npz round2=$HOME/argus-fl/models/round2.npz > /dev/null", 900)
-            res = json.loads(ssh(n, "cat ~/argus-fl/results/live-round2.json", 30))["results"]
+                   f"~/argus-fl/data ~/argus-fl/results/live-{nk}.json base=$HOME/argus-fl/models/base.npz "
+                   f"{pk}=$HOME/argus-fl/models/{pk}.npz {nk}=$HOME/argus-fl/models/{nk}.npz > /dev/null", 900)
+            res = json.loads(ssh(n, f"cat ~/argus-fl/results/live-{nk}.json", 30))["results"]
         except Exception as exc:
             return post(phase="error", error=f"Scoring failed on Node {n}: {exc}")
         (out / f"results-{n}.json").write_text(json.dumps(res), encoding="utf-8")
         for t in res["base"]:
-            b, o, w = res["base"][t], res["round1"][t], res["round2"][t]
+            b, o, w = res["base"][t], res[pk][t], res[nk][t]
             vb, tb = verdict(b, w)
             vp, tp = verdict(o, w)
             m = {"green": "up", "red": "down", "gray": "same"}
             rows.append({"node": n, "test": t, "label": LABEL[t], "base": b["balanced_accuracy"],
                          "prev": o["balanced_accuracy"], "next": w["balanced_accuracy"],
+                         "prev_round": prev_round, "next_round": rnd,
                          "vs_base": tb, "vs_prev": tp, "verdict_base": m[vb], "verdict_prev": m[vp]})
     for n in NODES:
         mine = [r for r in rows if r["node"] == n]
         ups = [r["label"] for r in mine if r["verdict_prev"] == "up"]
         downs = [r["label"] for r in mine if r["verdict_prev"] == "down"]
-        summary.append(f"Node {n}: " + ("better than round 1 on " + ", ".join(ups) if ups else "no real change vs round 1")
+        summary.append(f"Node {n}: " + (f"better than round {prev_round} on " + ", ".join(ups) if ups
+                                        else f"no real change vs round {prev_round}")
                        + ("; worse on " + ", ".join(downs) if downs else ""))
-    post(phase="done", message=f"Round finished in {int(time.time() - t0)} s",
-         results={"rows": rows, "summary": summary, "saved": str(out)})
+    record_round(rnd, run_id, out, start_model)
+    post(phase="done", message=f"Round {rnd} finished in {int(time.time() - t0)} s",
+         results={"rows": rows, "summary": summary, "saved": str(out), "round": rnd, "prevRound": prev_round})
+    start_round_sync(rnd, out)
 
+
+def start_round_sync(rnd: int, out: Path) -> None:
+    """Send the round's extras (per-class test counts, epochs kept, val loss before
+    training, global move) to the console's round history. Runs in the background so
+    the runner keeps its heartbeat; a sync failure never affects the round."""
+    try:
+        with open(out / "round_sync.log", "w", encoding="utf-8") as log:  # the child keeps its own handle
+            subprocess.Popen([sys.executable, str(HERE / "round_sync.py"), "--round", str(rnd)],
+                             cwd=str(REPO), stdout=log, stderr=subprocess.STDOUT)
+        print(f"round {rnd}: round_sync started (log {out / 'round_sync.log'})", flush=True)
+    except Exception as exc:
+        print("round_sync could not start:", exc, flush=True)
 
 def main() -> int:
     print("ARGUS live round runner: polling", CONSOLE, flush=True)

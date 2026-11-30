@@ -1,0 +1,10 @@
+{
+ "_comment": "ARGUS live runner addresses. Home values below. At a new site (FAU) change the IPs only: flower_server = THIS computer's IP:8080 (what the nodes connect to), console_url = Node C's IP, nodes = each node's user@IP. Path keys (token_file, ssh_key, server_python, start_model, live_dir) are optional; leave them out to use the PC defaults in live_runner.py.",
+ "console_url": "http://10.0.0.139:3004/api/fl/live/runner",
+ "flower_server": "10.0.0.99:8080",
+ "nodes": {
+  "A": "admin@10.0.0.140",
+  "B": "admin@10.0.0.128",
+  "C": "argus3@10.0.0.139"
+ }
+}
