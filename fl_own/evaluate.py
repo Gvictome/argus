@@ -4,8 +4,9 @@
 
 Test sets (never trained on):
   coco   COCO crops with human boxes: TRUTH (groups = photo for the interval)
-  human  Node C only: crops a person labelled: TRUTH
-  own    this node's own test blocks, labelled by YOLO: AGREEMENT WITH YOLO, not truth
+  own    this node's own test blocks, labelled by YOLO at conf >= 0.6 with fixed objects
+         (wall posters) removed, the same rule as training: AGREEMENT WITH YOLO, not truth
+  (Node C's hand-labelled human.npz is no longer scored: no hand labels anywhere.)
 Baselines: majority class (of the node's own confident training labels); with
 --shuffled-from, a model trained from PATH on shuffled own labels (chance floor).
 Also a leakage check: track ids shared between own train and own test, and own
@@ -22,7 +23,8 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import CONF_MIN, Head, metrics, train_early_stop  # noqa: E402
+from common import Head, metrics, train_early_stop  # noqa: E402
+from own_data import load_own  # noqa: E402
 
 
 def main() -> int:
@@ -35,21 +37,14 @@ def main() -> int:
                     help="val: score on the validation splits instead (for choosing settings; never test)")
     a = ap.parse_args()
     d = Path(a.data)
-    own = np.load(d / "own.npz")
+    own, masks, data_info = load_own(d)
     coco = np.load(d / "coco.npz")
-    human = np.load(d / "human.npz") if (d / "human.npz").exists() else None
 
     cte = coco["split"] == a.on
-    ote = own["split"] == a.on
-    if a.on == "val":
-        ote = ote & (own["conf"] >= CONF_MIN)
+    ote = masks[a.on]
     tests = {"coco": (coco["emb"][cte], coco["y"][cte], coco["group"][cte]),
              "own": (own["emb"][ote], own["yolo"][ote], own["block"][ote])}
-    if human is not None and a.on == "test":
-        tests["human"] = (human["emb"], human["y"], human["block"])
-    ok = own["conf"] >= CONF_MIN
-    tr = (own["split"] == "train") & ok
-    va = (own["split"] == "val") & ok
+    tr, va = masks["train"], masks["val"]
     majority = int(np.bincount(own["yolo"][tr], minlength=4).argmax()) if tr.any() else 0
 
     heads = {}
@@ -59,12 +54,13 @@ def main() -> int:
     if a.shuffled_from:
         h = Head(seed=0).load(a.shuffled_from)
         ys = np.random.default_rng(7).permutation(own["yolo"][tr])
-        train_early_stop(h, own["emb"][tr], ys, own["emb"][va], own["yolo"][va], 20, seed=7)
+        train_early_stop(h, own["emb"][tr], ys, own["emb"][va], own["yolo"][va], 20, seed=7,
+                         train_layers="output")  # same regime as the real local heads
         heads["shuffled_labels"] = h
 
     res = {"tests": {k: {"n": int(len(v[1])), "per_class": np.bincount(v[1], minlength=4).tolist(),
                          "kind": "agreement with YOLO" if k == "own" else "truth"} for k, v in tests.items()},
-           "majority_class": majority, "results": {}}
+           "majority_class": majority, "own_filter": data_info, "results": {}}
     for name, h in list(heads.items()) + [("majority", None)]:
         res["results"][name] = {}
         for k, (X, y, g) in tests.items():

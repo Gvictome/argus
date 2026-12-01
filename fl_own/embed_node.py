@@ -63,6 +63,11 @@ def open_rgb(path):
         return im.convert("RGB")
 
 
+def _box(r):
+    b = (r.get("meta") or {}).get("box")
+    return b if isinstance(b, list) and len(b) == 4 else [float("nan")] * 4
+
+
 def yolo_class(r) -> int:
     return max(range(4), key=lambda i: r["x"][i])
 
@@ -100,6 +105,8 @@ def own_events(node, max_own):
             "track": np.array([str((r.get("meta") or {}).get("track_id")) for r, _ in items]),
             "id": np.array([r["id"] for r, _ in items]),
             "block": np.array([block_key(node, float(r.get("t", 0))) for r, _ in items]),
+            # normalised x1,y1,x2,y2 (NaN if missing): own_data.static_mask uses it
+            "box": np.array([_box(r) for r, _ in items], np.float32).reshape(-1, 4),
         }
         meta["split"] = np.array([split_of(b) for b in meta["block"]])
         if label_from_human:

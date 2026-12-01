@@ -69,6 +69,10 @@ VPY = CFG["server_python"]
 START_MODEL = Path(CFG["start_model"])
 LIVE = Path(CFG["live_dir"])
 LABEL = {"coco": "COCO photos (truth)", "own": "own camera (agreement with YOLO)", "human": "human labels (truth)"}
+# Class-drift fix (night of 2026-11-30): output layer only, balanced early stopping (in common.py),
+# fixed objects dropped via own_static.npz (mark_static.py). COCO rehearsal stays OFF
+# (--replay 0) until Gio decides; FedProx off (the frozen hidden layer already bounds drift).
+CLIENT_FIX_ARGS = "--train-layers output --prox-mu 0 --replay 0"
 
 
 def api(method: str, body=None):
@@ -247,7 +251,7 @@ def run_round(run_id: str) -> None:
     # chain kept the SSH channel open until training ended and tripped the timeout).
     launch = (f"cd ~/argus && mkdir -p {rundir} && (PYTHONPATH=$HOME/argus setsid nohup .venv/bin/python "
               f"~/argus-fl/code/client.py own {{n}} ~/argus-fl/data {rundir} --address {FLOWER} "
-              f"--epochs 30 --beta 10 > {rundir}/client.out 2>&1 < /dev/null &) && echo started")
+              f"--epochs 30 --beta 10 {CLIENT_FIX_ARGS} > {rundir}/client.out 2>&1 < /dev/null &) && echo started")
     started = []
     for n in NODES:
         try:

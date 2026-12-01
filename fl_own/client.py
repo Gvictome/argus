@@ -24,18 +24,30 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import CAP_RATIO, CONF_MIN, Head, cap_split, train_early_stop  # noqa: E402
+from common import CAP_RATIO, FALLBACK_EPOCHS, Head, cap_split, train_early_stop  # noqa: E402
+from own_data import load_own  # noqa: E402
+
+REPLAY_PER_CLASS = 100   # rehearsal pool: this many of the node's COCO train crops per class
 
 
-def load_data(mode, data):
+def load_data(mode, data, use_static=True):
+    """(Xt, yt, Xv, yv, info). own: YOLO-confident rows, fixed objects (posters) dropped."""
     if mode == "base":
         z = np.load(Path(data) / "coco.npz")
         tr, va = z["split"] == "train", z["split"] == "val"
-        return z["emb"][tr], z["y"][tr], z["emb"][va], z["y"][va]
-    z = np.load(Path(data) / "own.npz")
-    ok = z["conf"] >= CONF_MIN
-    tr, va = (z["split"] == "train") & ok, (z["split"] == "val") & ok
-    return z["emb"][tr], z["yolo"][tr], z["emb"][va], z["yolo"][va]
+        return z["emb"][tr], z["y"][tr], z["emb"][va], z["y"][va], {}
+    z, m, info = load_own(data, use_static=use_static)
+    return z["emb"][m["train"]], z["yolo"][m["train"]], z["emb"][m["val"]], z["yolo"][m["val"]], info
+
+
+def replay_pool(data, per_class=REPLAY_PER_CLASS, seed=0):
+    """Class-balanced sample of this node's own COCO TRAIN shard (public, human-boxed
+    labels; never the COCO test crops the gate scores)."""
+    z = np.load(Path(data) / "coco.npz")
+    rng = np.random.default_rng(seed)
+    idx = np.concatenate([rng.permutation(np.flatnonzero((z["split"] == "train") & (z["y"] == c)))[:per_class]
+                          for c in range(4)])
+    return z["emb"][idx], z["y"][idx]
 
 
 def main() -> int:
@@ -50,10 +62,19 @@ def main() -> int:
     ap.add_argument("--beta", type=float, default=1.0, help="distillation weight (own mode)")
     ap.add_argument("--cap-ratio", type=float, default=CAP_RATIO,
                     help="own mode: cap each class at this x the 2nd most common class (floor 50); 0 = off")
+    ap.add_argument("--train-layers", choices=("all", "output"), default="output",
+                    help="own mode: 'output' trains only the 64->4 layer (hidden layer frozen)")
+    ap.add_argument("--prox-mu", type=float, default=0.0, help="own mode: FedProx mu toward the global")
+    ap.add_argument("--replay", type=float, default=0.0,
+                    help="own mode: weight of COCO-shard rehearsal CE (0 = off; Gio's decision)")
+    ap.add_argument("--fallback-epochs", type=int, default=FALLBACK_EPOCHS,
+                    help="own mode: epochs when validation has < 2 classes")
+    ap.add_argument("--no-static", action="store_true", help="own mode: keep fixed-object rows")
     a = ap.parse_args()
     import flwr as fl
 
-    Xt, yt, Xv, yv = load_data(a.mode, a.data)
+    Xt, yt, Xv, yv, data_info = load_data(a.mode, a.data, use_static=not a.no_static)
+    aux = (*replay_pool(a.data), a.replay) if (a.mode == "own" and a.replay > 0) else None
     cap = {"train": None, "val": None}
     if a.mode == "own":  # class-proportional caps on train/val only; the test split is never touched
         Xt, yt, cap["train"] = cap_split(Xt, yt, a.cap_ratio)
@@ -83,13 +104,16 @@ def main() -> int:
             else:
                 teacher = Head(seed=0); teacher.set_weights(parameters)
                 kept = train_early_stop(head, Xt, yt, Xv, yv, a.epochs, seed=1000 * a.seed + Client.rnd,
-                                        teacher=teacher, beta=a.beta)
+                                        teacher=teacher, beta=a.beta, fallback_epochs=a.fallback_epochs,
+                                        train_layers=a.train_layers, prox_mu=a.prox_mu,
+                                        anchor=teacher.get_weights() if a.prox_mu > 0 else None, aux=aux)
                 head.save(out / f"local-r{Client.rnd}.npz")
             delta = float(np.sqrt(sum(((w - p) ** 2).sum() for w, p in zip(head.get_weights(), parameters))))
             val = head.loss(Xv, yv)
             log(kind="fit", mode=a.mode, round=Client.rnd, train=int(len(yt)), val=int(len(yv)),
                 kept_epoch=kept, val_loss=round(val, 4), update_norm=round(delta, 4),
-                secs=round(time.perf_counter() - t0, 2), cap=cap)
+                secs=round(time.perf_counter() - t0, 2), cap=cap, data=data_info,
+                train_layers=a.train_layers, prox_mu=a.prox_mu, replay=a.replay)
             # FedAvg weight = the capped training count (what this update was trained on)
             return head.get_weights(), int(len(yt)), {"node_id": a.node, "loss": float(val),
                                                       "update_norm": delta, "kept_epoch": int(kept),
@@ -104,7 +128,8 @@ def main() -> int:
             return float(val), int(max(1, len(yv))), {"node_id": a.node, "accuracy": acc}
 
     log(kind="ready", node=a.node, mode=a.mode, train=int(len(yt)), val=int(len(yv)),
-        train_per_class=np.bincount(yt, minlength=4).tolist(), cap=cap)
+        train_per_class=np.bincount(yt, minlength=4).tolist(), cap=cap, data=data_info,
+        train_layers=a.train_layers, prox_mu=a.prox_mu, replay=a.replay)
     fl.client.start_client(server_address=a.address, client=Client().to_client())
     log(kind="done")
     return 0

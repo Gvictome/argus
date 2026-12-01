@@ -132,8 +132,26 @@ class Head:
         lp = z - np.log(np.exp(z).sum(1, keepdims=True))
         return float(-lp[np.arange(len(y)), y].mean()) if len(y) else 0.0
 
+    def _backward(self, xb, h, g):
+        """Gradients [dW0, db0, dW1, db1] given dLoss/dlogits g for batch xb."""
+        gh = (g @ self.W[1].T) * (h > 0)
+        return [xb.T @ gh, gh.sum(0), h.T @ g, g.sum(0)]
+
     def fit(self, X, y, epochs: int = 1, seed: int = 0, batch: int = 64,
-            teacher: Optional["Head"] = None, beta: float = 0.0, temp: float = 1.0) -> None:
+            teacher: Optional["Head"] = None, beta: float = 0.0, temp: float = 1.0,
+            train_layers: str = "all", prox_mu: float = 0.0, anchor=None, aux=None) -> None:
+        """Class-weighted CE (+ distillation toward `teacher`, weight beta).
+
+        train_layers: "all" (W0,b0,W1,b1) or "output" (W1,b1 only; the 576->64 layer is
+            frozen bit-for-bit, so the local update cannot bend the shared features).
+        prox_mu, anchor: FedProx term (mu/2)*||w - anchor||^2 on the trained tensors.
+        aux: optional (Xa, ya, lam): rehearsal CE on a batch of public labelled
+            examples (the node's own COCO shard), weight lam. None or lam=0 = off.
+        Defaults reproduce the round-4 update exactly."""
+        if train_layers not in ("all", "output"):
+            raise ValueError(f"train_layers must be 'all' or 'output', got {train_layers!r}")
+        if prox_mu > 0 and anchor is None:
+            raise ValueError("prox_mu > 0 needs anchor weights (the global model)")
         rng = np.random.default_rng(seed)
         n = len(y)
         if n == 0:
@@ -143,41 +161,87 @@ class Head:
         cw[counts > 0] = n / ((counts > 0).sum() * counts[counts > 0])
         cw = np.clip(cw, 0, 10)
         tz = teacher.logits(X)[0] if (teacher is not None and beta > 0) else None
+        use_aux = aux is not None and aux[2] > 0 and len(aux[1]) > 0
+        arng = np.random.default_rng(seed + 7919) if use_aux else None
+        trained = (0, 1, 2, 3) if train_layers == "all" else (2, 3)
         for _ in range(epochs):
             order = rng.permutation(n)
             for s in range(0, n, batch):
                 idx = order[s:s + batch]
                 xb, yb = X[idx], y[idx]
                 z, h = self.logits(xb)
-                p = np.exp(z - z.max(1, keepdims=True)); p /= p.sum(1, keepdims=True)
+                p = _softmax(z)
                 w = cw[yb]; ws = w.sum() or 1.0
                 g = p.copy(); g[np.arange(len(idx)), yb] -= 1; g *= (w / ws)[:, None]
                 if tz is not None:
-                    qs = np.exp((z - z.max(1, keepdims=True)) / temp); qs /= qs.sum(1, keepdims=True)
-                    zt = tz[idx]
-                    qt = np.exp((zt - zt.max(1, keepdims=True)) / temp); qt /= qt.sum(1, keepdims=True)
+                    qs, qt = _softmax(z / temp), _softmax(tz[idx] / temp)
                     g += beta * temp * (qs - qt) / len(idx)
-                gW1 = h.T @ g; gb1 = g.sum(0)
-                gh = (g @ self.W[1].T) * (h > 0)
-                gW0 = xb.T @ gh; gb0 = gh.sum(0)
-                self._adam([gW0, gb0, gW1, gb1])
+                grads = self._backward(xb, h, g)
+                if use_aux:
+                    grads = [a + b for a, b in zip(grads, self._aux_grads(aux, len(idx), arng))]
+                if prox_mu > 0:
+                    grads = [gr + prox_mu * (p_ - a) for gr, p_, a in zip(grads, self.params(), anchor)]
+                self._adam(grads, only=trained)
 
-    def _adam(self, grads, b1=0.9, b2=0.999, eps=1e-8):
+    def _aux_grads(self, aux, k, rng):
+        """lam * mean CE gradient on k random rehearsal examples."""
+        Xa, ya, lam = aux
+        j = rng.choice(len(ya), min(k, len(ya)), replace=False)
+        z, h = self.logits(Xa[j])
+        g = _softmax(z); g[np.arange(len(j)), ya[j]] -= 1; g *= lam / len(j)
+        return self._backward(Xa[j], h, g)
+
+    def _adam(self, grads, b1=0.9, b2=0.999, eps=1e-8, only=(0, 1, 2, 3)):
         self._t += 1
         for i, (p, g) in enumerate(zip(self.params(), grads)):
+            if i not in only:
+                continue
             self._m[i] = b1 * self._m[i] + (1 - b1) * g
             self._v[i] = b2 * self._v[i] + (1 - b2) * g * g
             p -= self.lr * (self._m[i] / (1 - b1 ** self._t)) / (np.sqrt(self._v[i] / (1 - b2 ** self._t)) + eps)
 
 
+def _softmax(z):
+    p = np.exp(z - z.max(1, keepdims=True))
+    return p / p.sum(1, keepdims=True)
+
+
+def balanced_loss(head: Head, X, y) -> float:
+    """Mean over the classes present in y of that class's mean CE. On a 90%-person
+    validation split the plain mean is ~the person loss, so early stopping on it
+    selects for 'predict person'; this weights every present class equally."""
+    y = np.asarray(y)
+    present = [c for c in range(N_CLASSES) if (y == c).any()]
+    if not present:
+        return 0.0
+    return float(np.mean([head.loss(X[y == c], y[y == c]) for c in present]))
+
+
+MIN_VAL_CLASSES = 2    # fewer classes than this in validation: early stopping is blind
+FALLBACK_EPOCHS = 3    # ...so train exactly this many epochs instead
+
+
 def train_early_stop(head: Head, Xt, yt, Xv, yv, epochs: int, seed: int,
-                     teacher: Optional[Head] = None, beta: float = 0.0) -> int:
-    """Train up to `epochs`, keep the weights with the lowest validation loss."""
-    best = (head.loss(Xv, yv) if len(yv) else float("inf"), head.get_weights(), 0)
+                     teacher: Optional[Head] = None, beta: float = 0.0, balanced: bool = True,
+                     fallback_epochs: int = FALLBACK_EPOCHS, **fit_kw) -> int:
+    """Train up to `epochs`, keep the weights with the lowest validation loss.
+
+    balanced=True scores validation with balanced_loss. When validation has fewer
+    than MIN_VAL_CLASSES classes (Node B: all person) the criterion cannot see the
+    minority classes at all, so exactly `fallback_epochs` epochs are trained.
+    fit_kw goes to Head.fit (train_layers, prox_mu, anchor, aux)."""
+    n_val_classes = len(np.unique(yv)) if len(yv) else 0
+    if balanced and len(yv) and n_val_classes < MIN_VAL_CLASSES:
+        e_fix = min(epochs, fallback_epochs)
+        for e in range(1, e_fix + 1):
+            head.fit(Xt, yt, epochs=1, seed=1000 * seed + e, teacher=teacher, beta=beta, **fit_kw)
+        return e_fix
+    score = balanced_loss if balanced else (lambda h, X, y: h.loss(X, y))
+    best = (score(head, Xv, yv) if len(yv) else float("inf"), head.get_weights(), 0)
     for e in range(1, epochs + 1):
-        head.fit(Xt, yt, epochs=1, seed=1000 * seed + e, teacher=teacher, beta=beta)
+        head.fit(Xt, yt, epochs=1, seed=1000 * seed + e, teacher=teacher, beta=beta, **fit_kw)
         if len(yv):
-            val = head.loss(Xv, yv)
+            val = score(head, Xv, yv)
             if val < best[0] - 1e-6:
                 best = (val, head.get_weights(), e)
         else:
