@@ -43,6 +43,7 @@ FILES = ("common.py", "own_data.py", "client.py", "evaluate.py", "local_update.p
 NODE_CODE = "~/argus-fl/code"
 NODE_DATA = "~/argus-fl/data"
 START_RUNNER = Path(r"C:\Users\colab\ARGUS\round2\Start-Runner.cmd")
+SUPERVISOR_WAIT_S = 25      # the console's runnerProcess.ts relaunches a dead runner after 10 s
 # Fixed-object events flagged by mark_static.py on copies of the node data (smoke run, 2026-12-01).
 EXPECTED_STATIC = {"A": 352, "B": 251, "C": 21}
 STATIC_TOLERANCE = 0.25     # new events since then move the count; more than 25% off is a warning
@@ -239,18 +240,26 @@ class Deployer:
             raise StepFailed(f"port {self.port} is in use: a round is running; restart the runner after it ends")
         old = runner_pids(powershell(PS_LIST))
         for pid in old:
-            powershell(f"Stop-Process -Id {pid} -Force -ErrorAction SilentlyContinue")
-        if not wait_until(lambda: not set(old) & set(runner_pids(powershell(PS_LIST))), OLD_RUNNER_EXIT_S):
-            raise StepFailed(f"old runner process(es) {old} did not exit; close the runner window by hand")
-        print(f"  PC: stopped runner process(es) {old or 'none running'}", flush=True)
-        subprocess.Popen(["cmd", "/c", "start", "", str(START_RUNNER)], cwd=str(REPO))
+            # Killing the venv launcher also ends its child, so a later PID may already be gone;
+            # Stop-Process exits 1 for a missing PID, which is not a failure here.
+            powershell(f"try {{ Stop-Process -Id {pid} -Force -ErrorAction Stop }} catch {{}}")
         new: list[int] = []
 
         def started() -> bool:
-            new[:] = runner_pids(powershell(PS_LIST))
+            new[:] = [p for p in runner_pids(powershell(PS_LIST)) if p not in old]
             return bool(new)
 
-        if not wait_until(started, RUNNER_START_TIMEOUT_S):
+        if not wait_until(lambda: not set(old) & set(runner_pids(powershell(PS_LIST))), OLD_RUNNER_EXIT_S):
+            raise StepFailed(f"old runner process(es) {old} did not exit; close the runner window by hand")
+        print(f"  PC: stopped runner process(es) {old or 'none running'}", flush=True)
+        # The production console (ARGUS_RUNNER_CMD in its .env.local) supervises the runner and
+        # relaunches it about 10 s after it exits. Starting Start-Runner.cmd as well would give two
+        # runners fighting over port 8080, so only start it when no supervisor brings one back.
+        if wait_until(started, SUPERVISOR_WAIT_S):
+            print("  PC: the console relaunched the runner", flush=True)
+        else:
+            subprocess.Popen(["cmd", "/c", "start", "", str(START_RUNNER)], cwd=str(REPO))
+        if not new and not wait_until(started, RUNNER_START_TIMEOUT_S):
             raise StepFailed("the runner did not start; read the Start-Runner window before starting another")
         time.sleep(RUNNER_SURVIVE_S)
         alive = [p for p in runner_pids(powershell(PS_LIST)) if p in new]

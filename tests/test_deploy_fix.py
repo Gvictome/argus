@@ -156,6 +156,43 @@ def test_unexpected_error_still_prints_rollback(monkeypatch, capsys):
     assert "Rollback for the nodes: python fl_own/deploy_fix.py --rollback" in capsys.readouterr().out
 
 
+def _ps_rows(pids):
+    return json.dumps([{"ProcessId": p, "CommandLine": "python fl_own\\live_runner.py"} for p in pids])
+
+
+def _restart_with(monkeypatch, listings):
+    """Run restart_runner against a scripted sequence of process listings."""
+    seq, stops, popens = iter(listings), [], []
+    last = [listings[-1]]
+
+    def fake_ps(cmd):
+        if cmd.startswith("try { Stop-Process"):
+            stops.append(cmd)
+            return ""
+        last[0] = next(seq, last[0])
+        return last[0]
+    monkeypatch.setattr(dfx, "powershell", fake_ps)
+    monkeypatch.setattr(dfx, "port_in_use", lambda p: False)
+    monkeypatch.setattr(dfx.time, "sleep", lambda s: None)
+    monkeypatch.setattr(dfx.subprocess, "Popen", lambda *a, **k: popens.append(a))
+    pid = dfx.Deployer([], "k", 8080).restart_runner()
+    return pid, stops, popens
+
+
+def test_restart_lets_the_console_relaunch_and_starts_no_second_runner(monkeypatch):
+    # old launcher 5 + child 6 -> both gone -> console brings back 9 + 10
+    pid, stops, popens = _restart_with(monkeypatch, [_ps_rows([5, 6]), _ps_rows([]), _ps_rows([9, 10]),
+                                                     _ps_rows([9, 10])])
+    assert pid == 9 and len(stops) == 2 and popens == []
+
+
+def test_restart_starts_runner_window_when_no_supervisor(monkeypatch):
+    monkeypatch.setattr(dfx, "SUPERVISOR_WAIT_S", 0)
+    pid, _, popens = _restart_with(monkeypatch, [_ps_rows([5]), _ps_rows([]), _ps_rows([]), _ps_rows([7]),
+                                                 _ps_rows([7])])
+    assert pid == 7 and len(popens) == 1
+
+
 def test_plan_lists_every_node_and_never_starts_a_round():
     steps = dfx.plan([dfx.Target("A", "u@a")], "S")
     assert any("code.bak-S" in s for s in steps)
