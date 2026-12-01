@@ -45,6 +45,43 @@ def block_key(node: str, t: float) -> str:
     return f"{node}-{int(t // BLOCK_S)}"
 
 
+CAP_RATIO = 3.0        # dominant class capped at this x the 2nd most common class
+CAP_FLOOR = 50         # ...but never below this, so tiny nodes still train
+CAP_SEED = 0           # fixed: the same examples are kept every round
+
+
+def cap_indices(y, ratio: float = CAP_RATIO, floor: int = CAP_FLOOR, seed: int = CAP_SEED) -> np.ndarray:
+    """Sorted indices of a class-proportional subsample of labels y.
+
+    Every class is capped at max(ratio * n2, floor), n2 = count of the second most
+    common class present (0 if only one class is present). Classes at or under the
+    cap keep every example, so minority classes are never dropped. The subsample is
+    a seeded draw without replacement (deterministic). ratio <= 0 turns capping off.
+    Used on a node's own train and val splits only, never on a test split."""
+    y = np.asarray(y)
+    if ratio <= 0 or len(y) == 0:
+        return np.arange(len(y))
+    counts = np.sort(np.bincount(y, minlength=N_CLASSES))[::-1]
+    cap = max(int(ratio * counts[1]), int(floor))
+    rng = np.random.default_rng(seed)
+    keep = []
+    for c in range(N_CLASSES):
+        idx = np.flatnonzero(y == c)
+        if len(idx) > cap:
+            idx = rng.choice(idx, cap, replace=False)
+        keep.append(idx)
+    return np.sort(np.concatenate(keep)).astype(int)
+
+
+def cap_split(X, y, ratio: float = CAP_RATIO, seed: int = CAP_SEED):
+    """(X, y) after cap_indices, plus per-class counts before and after."""
+    y = np.asarray(y)
+    keep = cap_indices(y, ratio, seed=seed)
+    info = {"before": np.bincount(y, minlength=N_CLASSES).tolist(),
+            "after": np.bincount(y[keep], minlength=N_CLASSES).tolist(), "ratio": ratio}
+    return X[keep], y[keep], info
+
+
 class Head:
     """Small MLP on frozen embeddings: 576 -> 64 -> 4. Adam, class-weighted CE,
     optional distillation toward a teacher (the global model) so classes a node

@@ -135,29 +135,91 @@ def client_state(node: str, rundir: str) -> dict:
     return st
 
 
-def latest_global() -> tuple[int, Path]:
-    """(round number, model) of the newest finished round. Round 1 is the saved model;
-    every finished live run (global-final.npz + results) is the next round in time order.
-    rounds.json in LIVE records the chain so the dashboard can list every round."""
-    rnd, model = 1, START_MODEL
-    for d in sorted(LIVE.glob("run-*")):
-        if (d / "global-final.npz").exists() and all((d / f"results-{n}.json").exists() for n in NODES):
-            rnd, model = rnd + 1, d / "global-final.npz"
-    return rnd, model
+def read_rounds(live: Path | None = None) -> list[dict]:
+    f = (live or LIVE) / "rounds.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
 
 
-def record_round(rnd: int, run_id: str, out: Path, prev: Path) -> None:
-    f = LIVE / "rounds.json"
-    rounds = json.loads(f.read_text()) if f.exists() else []
-    rounds = [r for r in rounds if r.get("round") != rnd]
+def round_model(r: dict, start: Path | None = None) -> Path:
+    """Global model a rounds.json record produced (round 1 = the saved start model)."""
+    return (start or START_MODEL) if r.get("round") == 1 else Path(r["dir"]) / "global-final.npz"
+
+
+def latest_global(live: Path | None = None, start: Path | None = None) -> tuple[int, Path]:
+    """(round number, model) of the newest ACCEPTED global, the head of the chain.
+    rounds.json records every round, accepted or not; a record without 'accepted'
+    predates the COCO gate and counts as accepted. Round 1 is the saved model.
+    With no rounds.json, every finished run dir counts (the pre-gate behaviour)."""
+    live, start = live or LIVE, start or START_MODEL
+    rounds = read_rounds(live)
+    if not rounds:
+        rnd, model = 1, start
+        for d in sorted(live.glob("run-*")):
+            if (d / "global-final.npz").exists() and all((d / f"results-{n}.json").exists() for n in NODES):
+                rnd, model = rnd + 1, d / "global-final.npz"
+        return rnd, model
+    ok = [r for r in rounds if r.get("accepted", True) and round_model(r, start).exists()]
+    head = max(ok, key=lambda r: r["round"], default={"round": 1})
+    return head["round"], round_model(head, start)
+
+
+def next_round_number(live: Path | None = None, start: Path | None = None) -> int:
+    """Rejected rounds keep their number in the history, so the next round is
+    max(recorded) + 1, not chain head + 1."""
+    recorded = [r["round"] for r in read_rounds(live)]
+    return max([latest_global(live, start)[0], *recorded]) + 1
+
+
+def coco_score(results: dict, key: str) -> float | None:
+    """Mean COCO balanced accuracy of model `key` over the nodes' results. Every node
+    scores the same 600 COCO test crops, so the values are identical; the mean just
+    tolerates a node that failed to report."""
+    vals = [res[key]["coco"]["balanced_accuracy"] for res in results.values()
+            if key in res and "coco" in res[key] and res[key]["coco"].get("balanced_accuracy") is not None]
+    return round(sum(vals) / len(vals), 4) if vals else None
+
+
+def coco_gate(prev: float | None, new: float | None, prev_round: int, rnd: int) -> tuple[bool, str]:
+    """Server-side COCO truth gate: keep the new global only if its COCO balanced
+    accuracy did not drop below the global the round started from."""
+    if prev is None or new is None:
+        return False, f"COCO score missing (round {prev_round}: {prev}, round {rnd}: {new}); kept round {prev_round}"
+    if new + 1e-9 >= prev:
+        return True, (f"COCO balanced accuracy {100 * new:.1f}% vs {100 * prev:.1f}% for round {prev_round}: "
+                      f"did not drop, round {rnd} accepted")
+    return False, (f"COCO balanced accuracy {100 * new:.1f}% < {100 * prev:.1f}% for round {prev_round}: "
+                   f"rejected, chain stays on round {prev_round}")
+
+
+def record_round(rnd: int, run_id: str, out: Path, prev: Path, prev_round: int | None = None,
+                 accepted: bool = True, reason: str = "", coco: dict | None = None,
+                 live: Path | None = None) -> None:
+    f = (live or LIVE) / "rounds.json"
+    rounds = [r for r in read_rounds(live) if r.get("round") != rnd]
     rounds.append({"round": rnd, "runId": run_id, "dir": str(out), "startedFrom": str(prev),
-                   "finished": time.strftime("%Y-%m-%d %H:%M")})
+                   "startRound": prev_round if prev_round is not None else rnd - 1,
+                   "finished": time.strftime("%Y-%m-%d %H:%M"), "accepted": accepted,
+                   "gate": reason, "coco": coco or {}})
     f.write_text(json.dumps(sorted(rounds, key=lambda r: r["round"]), indent=1), encoding="utf-8")
+
+
+def push_current_global(model: Path) -> list[str]:
+    """Copy the chain head to every node as ~/argus-fl/models/current-global.npz.
+    Returns the nodes that failed (a failure never undoes the round record)."""
+    failed = []
+    for n in NODES:
+        try:
+            subprocess.run(["scp", "-q", "-i", KEY, str(model), f"{NODES[n]}:argus-fl/models/current-global.npz"],
+                           check=True, timeout=60)
+        except Exception as exc:
+            print(f"current-global to Node {n} failed: {exc}", flush=True)
+            failed.append(n)
+    return failed
 
 
 def run_round(run_id: str) -> None:
     prev_round, start_model = latest_global()
-    rnd = prev_round + 1
+    rnd = next_round_number()
     out = LIVE / f"run-{run_id}"
     out.mkdir(parents=True, exist_ok=True)
     rundir = f"~/argus-fl/runs/live-{run_id}"
@@ -217,7 +279,7 @@ def run_round(run_id: str) -> None:
                                                "log": (out / "server.log").read_text(errors="replace").splitlines()[-12:]},
          message=f"New global model received. Scoring base, round {prev_round} and round {rnd} on every node")
     pk, nk = f"round{prev_round}", f"round{rnd}"
-    rows, summary = [], []
+    rows, summary, results = [], [], {}
     for n in NODES:
         try:
             for src, name in ((start_model, pk), (out / "global-final.npz", nk)):
@@ -230,6 +292,7 @@ def run_round(run_id: str) -> None:
         except Exception as exc:
             return post(phase="error", error=f"Scoring failed on Node {n}: {exc}")
         (out / f"results-{n}.json").write_text(json.dumps(res), encoding="utf-8")
+        results[n] = res
         for t in res["base"]:
             b, o, w = res["base"][t], res[pk][t], res[nk][t]
             vb, tb = verdict(b, w)
@@ -246,9 +309,18 @@ def run_round(run_id: str) -> None:
         summary.append(f"Node {n}: " + (f"better than round {prev_round} on " + ", ".join(ups) if ups
                                         else f"no real change vs round {prev_round}")
                        + ("; worse on " + ", ".join(downs) if downs else ""))
-    record_round(rnd, run_id, out, start_model)
-    post(phase="done", message=f"Round {rnd} finished in {int(time.time() - t0)} s",
-         results={"rows": rows, "summary": summary, "saved": str(out), "round": rnd, "prevRound": prev_round})
+    coco = {"prev": coco_score(results, pk), "next": coco_score(results, nk)}
+    accepted, reason = coco_gate(coco["prev"], coco["next"], prev_round, rnd)
+    record_round(rnd, run_id, out, start_model, prev_round, accepted, reason, coco)
+    head = out / "global-final.npz" if accepted else start_model
+    failed = push_current_global(head)
+    summary.insert(0, ("Accepted: " if accepted else "Rejected: ") + reason
+                   + (f" (current-global not updated on Node {', '.join(failed)})" if failed else ""))
+    print(f"round {rnd}: {reason}", flush=True)
+    post(phase="done", message=f"Round {rnd} finished in {int(time.time() - t0)} s. "
+                               + ("Accepted" if accepted else "Rejected") + f" by the COCO gate: {reason}",
+         results={"rows": rows, "summary": summary, "saved": str(out), "round": rnd, "prevRound": prev_round,
+                  "accepted": accepted, "gate": reason, "coco": coco})
     start_round_sync(rnd, out)
 
 

@@ -186,14 +186,17 @@ class Sync:
             d = Path(r["dir"])
             if r.get("round", 0) >= 2 and (d / "global-final.npz").exists():
                 out.append({"round": r["round"], "runId": r["runId"], "dir": d, "start": Path(r["startedFrom"]),
-                            "new": d / "global-final.npz", "finished": r.get("finished")})
+                            "new": d / "global-final.npz", "finished": r.get("finished"),
+                            "startRound": r.get("startRound", r["round"] - 1),
+                            "accepted": r.get("accepted", True), "gate": r.get("gate", "")})
         return sorted(out, key=lambda r: r["round"])
 
     def record(self, r: dict) -> dict:
         rnd = r["round"]
         ws, wn = weights(r["start"]), weights(r["new"])
         start_norm = l2(ws)
-        prev_name = "base" if rnd == 1 else f"round{rnd - 1}"
+        prev_round = r.get("startRound", rnd - 1)   # rejected rounds: the chain skips them
+        prev_name = "base" if rnd == 1 else f"round{prev_round}"
         nodes, tests = {}, []
         counts = json.loads((self.fl / ROUND1_COUNTS).read_text())["counts"] if rnd == 1 else {}
         for n in self.nodes:
@@ -222,12 +225,15 @@ class Sync:
         fw = fedavg_weights({n: v.get("train") for n, v in nodes.items()})
         for n in nodes:
             nodes[n]["fedavgWeight"] = fw[n]
-        return {"round": rnd, "prevRound": rnd - 1, "prevName": prev_name, "runId": r["runId"],
+        source = ("saved round 1: weighted FedAvg of the nodes' own-event updates, distill beta 10, seed 0"
+                  if rnd == 1 else f"live run {r['runId']}: Flower server on the PC, clients on the nodes")
+        if r.get("gate"):
+            source += (". COCO gate: " if r.get("accepted", True) else ". NOT KEPT, COCO gate: ") + r["gate"]
+        return {"round": rnd, "prevRound": prev_round, "prevName": prev_name, "runId": r["runId"],
                 "finished": r["finished"], "minTest": MIN_TEST, "classes": list(CLASSES),
                 "startNorm": round(start_norm, 3), "newNorm": round(l2(wn), 3),
                 "globalMove": round(dist(wn, ws), 4), "nodes": nodes, "tests": tests,
-                "source": ("saved round 1: weighted FedAvg of the nodes' own-event updates, distill beta 10, seed 0"
-                           if rnd == 1 else f"live run {r['runId']}: Flower server on the PC, clients on the nodes")}
+                "accepted": r.get("accepted", True), "source": source}
 
     def post(self, rec: dict) -> None:
         token = Path(self.cfg["token_file"]).read_text().strip()
