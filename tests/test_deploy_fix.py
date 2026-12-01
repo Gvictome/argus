@@ -101,6 +101,61 @@ def test_preflight_refuses_busy_port(monkeypatch):
         FakeDeployer().preflight()
 
 
+def test_runner_pids_ignores_tests_and_other_scripts():
+    rows = json.dumps([{"ProcessId": 1, "CommandLine": "python -m pytest tests/test_live_runner.py"},
+                       {"ProcessId": 2, "CommandLine": "python fl_own/deploy_fix.py  # live_runner.py"},
+                       {"ProcessId": 3, "CommandLine": "C:\\venv\\python.exe fl_own\\live_runner.py"},
+                       {"ProcessId": 4, "CommandLine": '"C:\\py.exe" "fl_own\\live_runner.py"'}])
+    assert dfx.runner_pids(rows) == [3, 4]
+
+
+def test_ssh_timeout_becomes_step_failed(monkeypatch):
+    def boom(*a, **k):
+        raise dfx.subprocess.TimeoutExpired("ssh", 1)
+    monkeypatch.setattr(dfx.subprocess, "run", boom)
+    d = dfx.Deployer([dfx.Target("A", "u@a")], "key", 8080)
+    with pytest.raises(dfx.StepFailed, match="did not finish"):
+        d.ssh(d.targets[0], "true")
+    with pytest.raises(dfx.StepFailed, match="did not finish"):
+        d.scp(d.targets[0], [], "x")
+
+
+def test_rollback_skips_nodes_without_backup_and_swaps_safely():
+    class R(FakeDeployer):
+        def ssh(self, t, cmd, timeout=dfx.SSH_TIMEOUT):
+            self.log.append((t.name, cmd))
+            return ("yes" if t.name == "A" else "no") if "echo yes" in cmd else ""
+    d = R()
+    d.rollback("S")
+    restores = [(n, c) for n, c in d.log if "mv" in c]
+    assert [n for n, _ in restores] == ["A"]
+    c = restores[0][1]
+    assert c.index("cp -a") < c.index("rm -rf ~/argus-fl/code &&") < c.index("mv")
+
+
+def test_runner_failure_says_nodes_are_fine(monkeypatch, capsys):
+    class F(FakeDeployer):
+        def restart_runner(self):
+            raise dfx.StepFailed("the runner did not start")
+    monkeypatch.setattr(dfx, "targets_from_config", lambda: ([], "k", 8080))
+    monkeypatch.setattr(dfx, "Deployer", lambda *a: F())
+    monkeypatch.setattr(dfx, "port_in_use", lambda p: False)
+    assert dfx.main(["--go"]) == 1
+    out = capsys.readouterr().out
+    assert "nodes are deployed and verified" in out and "--rollback" in out
+
+
+def test_unexpected_error_still_prints_rollback(monkeypatch, capsys):
+    class F(FakeDeployer):
+        def mark_node(self, t):
+            raise ValueError("bad json")
+    monkeypatch.setattr(dfx, "targets_from_config", lambda: ([], "k", 8080))
+    monkeypatch.setattr(dfx, "Deployer", lambda *a: F())
+    monkeypatch.setattr(dfx, "port_in_use", lambda p: False)
+    assert dfx.main(["--go"]) == 1
+    assert "Rollback for the nodes: python fl_own/deploy_fix.py --rollback" in capsys.readouterr().out
+
+
 def test_plan_lists_every_node_and_never_starts_a_round():
     steps = dfx.plan([dfx.Target("A", "u@a")], "S")
     assert any("code.bak-S" in s for s in steps)

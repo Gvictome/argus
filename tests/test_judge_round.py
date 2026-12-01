@@ -122,6 +122,22 @@ def test_mcnemar_from_models_on_saved_heads(tmp_path):
     h2.save(tmp_path / "m2.npz")
     m = jr.mcnemar_from_models(tmp_path / "coco.npz", tmp_path / "m1.npz", tmp_path / "m2.npz")
     assert m["gained"] == 0 and m["lost"] == int((h2.predict(X) != y).sum())
+    pk = y == CLASSES.index("package")
+    assert m["package"]["n"] == int(pk.sum())
+    assert m["package"]["lost"] == int((h2.predict(X)[pk] != y[pk]).sum())
+
+
+def test_compare_uses_difference_band_not_single_interval():
+    # Each Wilson half-width ~5 points at n=300 near 0.75; a 6-point change is inside the
+    # difference band (~7 points) and must not get an arrow.
+    assert jr.compare(0.75, 0.81, 300).verdict == "same"
+    assert jr.compare(0.75, 0.85, 300).verdict == "up"
+
+
+def test_baseline_model_follows_the_comparison():
+    rec = {"startedFrom": "/x/start.npz"}
+    assert jr.baseline_model({"baseline": "round1"}, rec, Path("/r1.npz")) == Path("/r1.npz")
+    assert jr.baseline_model({"baseline": "round6"}, rec, Path("/r1.npz")) == Path("/x/start.npz")
 
 
 def test_cli_runs_end_to_end(tmp_path, capsys):

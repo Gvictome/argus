@@ -56,14 +56,15 @@ def wilson_half(p: float, n: int, z: float = 1.96) -> float:
 
 
 def compare(old: float | None, new: float | None, n: int) -> Change:
-    """Up / down only when the change is larger than the 95% half-width of either
-    value; otherwise 'same' (inside the noise)."""
+    """Up / down only when the change exceeds the 95% band of a difference of two
+    proportions, sqrt(h_old^2 + h_new^2) from the Wilson half-widths; otherwise 'same'.
+    This is a screen for the printout; --coco adds the paired McNemar test."""
     if n < MIN_CLASS_N:
         return Change(old, new, "n/a", "too few to judge")
     if old is None or new is None:
         return Change(old, new, "n/a", "n/a")
     d = new - old
-    noise = max(wilson_half(old, n), wilson_half(new, n))
+    noise = math.hypot(wilson_half(old, n), wilson_half(new, n))
     if abs(d) <= noise:
         return Change(old, new, "same", f"{100 * d:+.1f} (within noise, +/-{100 * noise:.1f})")
     return Change(old, new, "up" if d > 0 else "down", f"{100 * d:+.1f}")
@@ -158,6 +159,11 @@ def judge(rec: dict, results: dict[str, dict], baseline: str = "round1",
     if new is None:
         raise SystemExit(f"{new_key} is not in the results files")
     base_key = baseline if coco_block(results, baseline) else f"round{rec.get('startRound', 1)}"
+    if base_key != baseline:
+        print(f"WARNING: {baseline} is not in the results; comparing against {base_key} instead", file=sys.stderr)
+    missing = [n for n in NODES if n not in results or new_key not in results[n]]
+    if missing:
+        print(f"WARNING: no {new_key} results from Node(s) {', '.join(missing)}", file=sys.stderr)
     old = coco_block(results, base_key)
     if old is None:
         raise SystemExit(f"neither {baseline} nor the start round is in the results files")
@@ -186,9 +192,19 @@ def mcnemar_from_models(coco_npz: Path, old_model: Path, new_model: Path) -> dic
     X, y = d["emb"][te], d["y"][te]
     po = Head(seed=0).load(old_model).predict(X)
     pn = Head(seed=0).load(new_model).predict(X)
-    ro, rn = po == y, pn == y
-    b, c = int((ro & ~rn).sum()), int((~ro & rn).sum())
-    return {"n": int(len(y)), "lost": b, "gained": c, "p": round(mcnemar_exact(b, c), 4)}
+    def paired(mask) -> dict:
+        ro, rn = po[mask] == y[mask], pn[mask] == y[mask]
+        b, c = int((ro & ~rn).sum()), int((~ro & rn).sum())
+        return {"n": int(mask.sum()), "lost": b, "gained": c, "p": round(mcnemar_exact(b, c), 4)}
+
+    pkg = CLASSES.index("package")
+    return paired(np.ones(len(y), bool)) | {"package": paired(y == pkg)}
+
+
+def baseline_model(j: dict, rec: dict, round1_model: Path) -> Path:
+    """The weights of the model the printout compares against: round 1's saved global,
+    or the global the round started from when the comparison fell back to it."""
+    return round1_model if j["baseline"] == "round1" else Path(rec["startedFrom"])
 
 
 def arrow(verdict: str, color: bool) -> str:
@@ -236,8 +252,12 @@ def render(j: dict, color: bool = True) -> str:
               + ("drifting toward person" if drift > PERSON_DRIFT_CROPS else "no drift toward person") + ")"]
     if "mcnemar" in j:
         m = j["mcnemar"]
-        lines.append(f"McNemar (paired, re-scored on the PC): lost {m['lost']}, gained {m['gained']}, "
-                     f"p = {m['p']} ({'significant' if m['p'] < 0.05 else 'not significant'} at 0.05)")
+        for label, r in (("all crops", m), ("package crops", m["package"])):
+            lines.append(f"McNemar on {label} (paired, re-scored on the PC, n={r['n']}): lost {r['lost']}, "
+                         f"gained {r['gained']}, p = {r['p']} "
+                         f"({'significant' if r['p'] < 0.05 else 'not significant'} at 0.05)")
+        if not j["accepted"]:
+            lines.append("(The new model is the rejected candidate; the chain did not move.)")
     lines += ["", f"Own camera per node: AGREEMENT WITH YOLO, not truth "
                   f"(classes under {MIN_CLASS_N} test examples are not judged)"]
     for n, o in j["own"].items():
@@ -248,8 +268,9 @@ def render(j: dict, color: bool = True) -> str:
         lines.append(f"  Node {n}: n={o['n']} (P/V/A/Pk {counts}), balanced {pct(bal['old'])} -> "
                      f"{pct(bal['new'])} {arrow(bal['verdict'], color)}; {cls or 'no class with enough examples'}")
     lines += [""] + _render_filters(j) + [""]
-    lines.append("Verdict: " + ("package recall held or improved vs " if j["package_held"]
-                                else "package recall still below ") + j["baseline"] + "; "
+    below = "package recall below " + ("(within noise) " if pk["verdict"] == "same" else "")
+    lines.append("Verdict: " + ("package recall held or improved vs " if j["package_held"] else below)
+                 + j["baseline"] + "; "
                  + ("gate accepted the round." if j["accepted"] else "gate rejected the round."))
     return "\n".join(lines)
 
@@ -267,7 +288,8 @@ def main(argv: list[str] | None = None) -> int:
     rec, run = resolve(a.target, a.live)
     j = judge(rec, load_results(run), a.baseline, _load_per_node(run, "eval"))
     if a.coco:
-        j["mcnemar"] = mcnemar_from_models(a.coco, a.round1_model, run / "global-final.npz")
+        j["mcnemar"] = mcnemar_from_models(a.coco, baseline_model(j, rec, a.round1_model),
+                                           run / "global-final.npz")
     print(render(j, color=not a.no_color))
     if a.json:
         a.json.write_text(json.dumps(j, indent=1), encoding="utf-8")

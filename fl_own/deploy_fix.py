@@ -16,8 +16,10 @@ FIRST and the runner is restarted LAST:
   3 verify     sha256 on the node == sha256 here; client.py --help lists --train-layers
   4 mark       mark_static.py writes own_static.npz; load_own must report the filter ON,
                and the dropped count is compared with the 2026-12-01 smoke run
-  5 runner     stop the live_runner.py process(es), start Start-Runner.cmd, check it is up
+  5 runner     (port re-checked) stop the live_runner.py process(es), start Start-Runner.cmd,
+               require a new runner that stays up
 It never starts a round. Gio presses Start round on the console afterwards.
+Any failure during --go prints the stamp and the rollback command.
 """
 
 from __future__ import annotations
@@ -25,12 +27,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import socket
 import subprocess
 import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -43,7 +47,14 @@ START_RUNNER = Path(r"C:\Users\colab\ARGUS\round2\Start-Runner.cmd")
 EXPECTED_STATIC = {"A": 352, "B": 251, "C": 21}
 STATIC_TOLERANCE = 0.25     # new events since then move the count; more than 25% off is a warning
 SSH_TIMEOUT = 60
-RUNNER_START_WAIT_S = 8
+RUNNER_START_TIMEOUT_S = 30  # the runner imports numpy/flwr; give it time before calling it failed
+RUNNER_SURVIVE_S = 4         # a new runner must still be alive this long after it appears
+OLD_RUNNER_EXIT_S = 10
+# The runner's own command line (Start-Runner.cmd runs `python fl_own\live_runner.py`), not
+# tests/test_live_runner.py or anything else that merely mentions the file name.
+RUNNER_CMD = re.compile(r'(^|[\s"])fl_own[\\/]live_runner\.py("|\s|$)')
+PS_LIST = ("Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | "
+           "Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress")
 
 
 @dataclass(frozen=True)
@@ -54,6 +65,10 @@ class Target:
 
 class StepFailed(RuntimeError):
     pass
+
+
+class RunnerFailed(StepFailed):
+    """The nodes are deployed and verified; only the PC runner restart failed."""
 
 
 def sha256(path: Path) -> str:
@@ -103,12 +118,13 @@ def static_check(node: str, info: dict) -> tuple[bool, str]:
 
 
 def runner_pids(ps_json: str) -> list[int]:
-    """PIDs of live_runner.py processes from PowerShell's ConvertTo-Json output."""
+    """PIDs of live runner processes from PowerShell's ConvertTo-Json output. A venv
+    launcher and its base-python child both match; both must go."""
     if not ps_json.strip():
         return []
     rows = json.loads(ps_json)
     rows = rows if isinstance(rows, list) else [rows]
-    return [int(r["ProcessId"]) for r in rows if "live_runner.py" in (r.get("CommandLine") or "")]
+    return [int(r["ProcessId"]) for r in rows if RUNNER_CMD.search(r.get("CommandLine") or "")]
 
 
 def plan(targets: list[Target], stamp: str) -> list[str]:
@@ -118,7 +134,7 @@ def plan(targets: list[Target], stamp: str) -> list[str]:
                   f"2 Node {t.name}: scp {' '.join(FILES)} -> {NODE_CODE}/",
                   f"3 Node {t.name}: sha256sum matches; client.py --help lists --train-layers",
                   f"4 Node {t.name}: mark_static.py {NODE_DATA}; load_own reports the filter ON"]
-    steps.append(f"5 PC: stop live_runner.py, start {START_RUNNER}, check a new runner process is up")
+    steps.append(f"5 PC: port free, stop live_runner.py, start {START_RUNNER}, a new runner stays up")
     steps.append("Then: Gio presses Start round on the console. Judge it with: python fl_own/judge_round.py")
     return steps
 
@@ -130,8 +146,23 @@ def port_in_use(port: int) -> bool:
 
 
 def powershell(cmd: str) -> str:
-    r = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=60)
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", cmd], capture_output=True, text=True, timeout=60)
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        raise StepFailed(f"PowerShell did not finish: {exc}") from exc
+    if r.returncode != 0:
+        raise StepFailed(f"PowerShell `{cmd[:60]}` failed ({r.returncode}): {r.stderr.strip()[-300:]}")
     return r.stdout
+
+
+def wait_until(cond: Callable[[], bool], timeout_s: float, step_s: float = 1.0) -> bool:
+    end = time.monotonic() + timeout_s
+    while True:
+        if cond():
+            return True
+        if time.monotonic() >= end:
+            return False
+        time.sleep(step_s)
 
 
 class Deployer:
@@ -139,15 +170,21 @@ class Deployer:
         self.targets, self.key, self.port = targets, key, flower_port
 
     def ssh(self, t: Target, cmd: str, timeout: int = SSH_TIMEOUT) -> str:
-        r = subprocess.run(["ssh", "-i", self.key, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", t.host, cmd],
-                           capture_output=True, text=True, timeout=timeout)
+        try:
+            r = subprocess.run(["ssh", "-i", self.key, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", t.host, cmd],
+                               capture_output=True, text=True, timeout=timeout)
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise StepFailed(f"Node {t.name}: `{cmd[:80]}` did not finish: {exc}") from exc
         if r.returncode != 0:
             raise StepFailed(f"Node {t.name}: `{cmd[:80]}` failed ({r.returncode}): {r.stderr.strip()[-300:]}")
         return r.stdout
 
     def scp(self, t: Target, files: list[Path], dest: str) -> None:
-        r = subprocess.run(["scp", "-q", "-i", self.key, *map(str, files), f"{t.host}:{dest}/"],
-                           capture_output=True, text=True, timeout=120)
+        try:
+            r = subprocess.run(["scp", "-q", "-i", self.key, *map(str, files), f"{t.host}:{dest}/"],
+                               capture_output=True, text=True, timeout=120)
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            raise StepFailed(f"Node {t.name}: scp did not finish: {exc}") from exc
         if r.returncode != 0:
             raise StepFailed(f"Node {t.name}: scp failed: {r.stderr.strip()[-300:]}")
 
@@ -184,31 +221,54 @@ class Deployer:
         probe = ("import json, os, sys; sys.path.insert(0, os.path.expanduser('~/argus-fl/code')); "
                  "from own_data import load_own; "
                  "print(json.dumps(load_own(os.path.expanduser('~/argus-fl/data'))[2]))")
-        info = json.loads(self.ssh(t, f'cd ~/argus && .venv/bin/python -c "{probe}"', 300).strip().splitlines()[-1])
+        raw = self.ssh(t, f'cd ~/argus && .venv/bin/python -c "{probe}"', 300)
+        try:
+            info = json.loads(raw.strip().splitlines()[-1])
+        except (ValueError, IndexError) as exc:
+            raise StepFailed(f"Node {t.name}: load_own probe printed no JSON: {raw[-200:]!r}") from exc
         ok, msg = static_check(t.name, info)
         if not ok:
             raise StepFailed(msg)
         return msg
 
     def restart_runner(self) -> int:
-        ps = ("Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | "
-              "Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress")
-        old = runner_pids(powershell(ps))
+        """Stop the old runner, start Start-Runner.cmd, and require a new runner that stays up.
+        Refuses while a round is running (Flower port busy): mark_static can take minutes,
+        and a round could have been started from the console in the meantime."""
+        if port_in_use(self.port):
+            raise StepFailed(f"port {self.port} is in use: a round is running; restart the runner after it ends")
+        old = runner_pids(powershell(PS_LIST))
         for pid in old:
             powershell(f"Stop-Process -Id {pid} -Force -ErrorAction SilentlyContinue")
+        if not wait_until(lambda: not set(old) & set(runner_pids(powershell(PS_LIST))), OLD_RUNNER_EXIT_S):
+            raise StepFailed(f"old runner process(es) {old} did not exit; close the runner window by hand")
         print(f"  PC: stopped runner process(es) {old or 'none running'}", flush=True)
         subprocess.Popen(["cmd", "/c", "start", "", str(START_RUNNER)], cwd=str(REPO))
-        time.sleep(RUNNER_START_WAIT_S)
-        new = [p for p in runner_pids(powershell(ps)) if p not in old]
-        if not new:
-            raise StepFailed("the runner did not come back; run Start-Runner.cmd by hand and read its window")
-        print(f"  PC: runner up again (pid {new})", flush=True)
-        return new[0]
+        new: list[int] = []
+
+        def started() -> bool:
+            new[:] = runner_pids(powershell(PS_LIST))
+            return bool(new)
+
+        if not wait_until(started, RUNNER_START_TIMEOUT_S):
+            raise StepFailed("the runner did not start; read the Start-Runner window before starting another")
+        time.sleep(RUNNER_SURVIVE_S)
+        alive = [p for p in runner_pids(powershell(PS_LIST)) if p in new]
+        if not alive:
+            raise StepFailed("the runner started and then exited; read the Start-Runner window")
+        print(f"  PC: runner up again (pid {alive})", flush=True)
+        return alive[0]
 
     def rollback(self, stamp: str) -> None:
+        """Restore every node that has the backup; a node the deploy never reached is skipped.
+        Copy first, then swap, so a failed copy never leaves a node without code."""
+        bak = f"{NODE_CODE}.bak-{stamp}"
         for t in self.targets:
-            self.ssh(t, f"test -d {NODE_CODE}.bak-{stamp} && rm -rf {NODE_CODE} && "
-                        f"cp -a {NODE_CODE}.bak-{stamp} {NODE_CODE}")
+            if self.ssh(t, f"test -d {bak} && echo yes || echo no").strip() != "yes":
+                print(f"  Node {t.name}: no code.bak-{stamp}, left as is", flush=True)
+                continue
+            self.ssh(t, f"rm -rf {NODE_CODE}.restore && cp -a {bak} {NODE_CODE}.restore && "
+                        f"rm -rf {NODE_CODE} && mv {NODE_CODE}.restore {NODE_CODE}")
             print(f"  Node {t.name}: code restored from code.bak-{stamp}", flush=True)
         print("  Runner: check out the previous branch (git checkout feat/own-data-fl) and restart "
               "Start-Runner.cmd, or the restored nodes will reject the fix's client flags.", flush=True)
@@ -231,7 +291,10 @@ def deploy(d: Deployer, stamp: str) -> list[str]:
         print(f"4 Node {t.name}", flush=True)
         msgs.append(d.mark_node(t))
     print("5 runner", flush=True)
-    d.restart_runner()
+    try:
+        d.restart_runner()
+    except StepFailed as exc:
+        raise RunnerFailed(str(exc)) from exc
     return msgs
 
 
@@ -259,8 +322,13 @@ def main(argv: list[str] | None = None) -> int:
             print("Preflight OK. Nothing was changed.")
             return 0
         msgs = deploy(d, stamp)
-    except StepFailed as exc:
-        print(f"STOPPED: {exc}")
+    except RunnerFailed as exc:
+        print(f"STOPPED at the runner: {exc}\nThe nodes are deployed and verified; only the runner needs "
+              f"restarting (Start-Runner.cmd). Node rollback, if wanted: "
+              f"python fl_own/deploy_fix.py --rollback {stamp}")
+        return 1
+    except (Exception, KeyboardInterrupt) as exc:  # any failure mid-deploy must still print the stamp
+        print(f"STOPPED: {type(exc).__name__}: {exc}")
         if a.go:
             print(f"Rollback for the nodes: python fl_own/deploy_fix.py --rollback {stamp}")
         return 1
