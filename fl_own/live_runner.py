@@ -207,6 +207,12 @@ def record_round(rnd: int, run_id: str, out: Path, prev: Path, prev_round: int |
     f.write_text(json.dumps(sorted(rounds, key=lambda r: r["round"]), indent=1), encoding="utf-8")
 
 
+def eval_extras(full: dict) -> dict:
+    """The parts of a node's evaluate.py output besides the scores: test-set sizes,
+    the majority class, and own_filter (absent when the node runs pre-fix code)."""
+    return {k: full[k] for k in ("tests", "majority_class", "own_filter") if k in full}
+
+
 def push_current_global(model: Path) -> list[str]:
     """Copy the chain head to every node as ~/argus-fl/models/current-global.npz.
     Returns the nodes that failed (a failure never undoes the round record)."""
@@ -292,10 +298,13 @@ def run_round(run_id: str) -> None:
             ssh(n, "mkdir -p ~/argus-fl/results && cd ~/argus && PYTHONPATH=$HOME/argus nice -n 10 .venv/bin/python ~/argus-fl/code/evaluate.py "
                    f"~/argus-fl/data ~/argus-fl/results/live-{nk}.json base=$HOME/argus-fl/models/base.npz "
                    f"{pk}=$HOME/argus-fl/models/{pk}.npz {nk}=$HOME/argus-fl/models/{nk}.npz > /dev/null", 900)
-            res = json.loads(ssh(n, f"cat ~/argus-fl/results/live-{nk}.json", 30))["results"]
+            full = json.loads(ssh(n, f"cat ~/argus-fl/results/live-{nk}.json", 30))
+            res = full["results"]
         except Exception as exc:
             return post(phase="error", error=f"Scoring failed on Node {n}: {exc}")
         (out / f"results-{n}.json").write_text(json.dumps(res), encoding="utf-8")
+        # Test-set sizes and the fixed-object filter state, for judge_round.py.
+        (out / f"eval-{n}.json").write_text(json.dumps(eval_extras(full)), encoding="utf-8")
         results[n] = res
         for t in res["base"]:
             b, o, w = res["base"][t], res[pk][t], res[nk][t]
