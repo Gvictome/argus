@@ -59,6 +59,11 @@ def stream_annotated_mjpeg(
         if frame is None:
             # A dropped capture is normal under load. Pace the loop anyway so
             # a persistently failing camera cannot spin the CPU.
+            if recorder is not None:
+                try:
+                    recorder.tick()   # close a clip the stall left open
+                except Exception as exc:
+                    logger.warning("Recorder tick failed: %s", exc)
             time.sleep(interval)
             continue
 

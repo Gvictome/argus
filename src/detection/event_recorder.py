@@ -56,6 +56,8 @@ class RecorderConfig:
     post_roll_s: float = 10.0
     max_clip_s: float = 120.0        # hard stop; a stuck trigger must not
                                      # record until the disk fills
+    max_gap_s: float = 10.0          # no frame for this long = camera stall;
+                                     # the clip is closed at its last frame
     fps: int = 15                    # clip fps, independent of capture
     triggers: Set[DetectionType] = field(default_factory=lambda: set(DEFAULT_TRIGGERS))
     min_confidence: float = 0.5
@@ -110,6 +112,7 @@ class EventRecorder:
         self._clip_path: Optional[Path] = None
         self._clip_started: Optional[float] = None
         self._last_trigger_at: Optional[float] = None
+        self._last_frame_at: Optional[float] = None
         self._trigger_label = ""
         self._peak_confidence = 0.0
         self._frames_written = 0
@@ -169,6 +172,11 @@ class EventRecorder:
         now = now if now is not None else time.time()
 
         with self._lock:
+            # A frame after a camera stall: the open clip ended at the last
+            # frame before the stall, not now. Close it there, then treat
+            # this frame as the start of whatever happens next.
+            self._close_if_stalled(now)
+
             trigger = self._triggering(detections)
 
             if trigger is not None:
@@ -179,12 +187,45 @@ class EventRecorder:
 
             if self.is_recording:
                 self._write(frame)
+                self._last_frame_at = now
                 if self._should_stop(now):
                     self._stop_clip(now)
             else:
                 # Only buffer when idle; while recording the frames are
                 # already going to disk.
                 self._pre_roll.append(frame.copy())
+
+    def tick(self, now: Optional[float] = None) -> None:
+        """
+        Run the stop checks without a frame.
+
+        process() only runs when the camera delivers a frame, so a stalled
+        camera used to leave a clip open until frames came back (Node B,
+        2026-12-01: 3708 s reported for 77 frames). The capture loop calls
+        this whenever it gets no frame.
+        """
+        now = now if now is not None else time.time()
+        with self._lock:
+            if not self.is_recording:
+                return
+            if self._close_if_stalled(now):
+                return
+            last = self._last_frame_at if self._last_frame_at is not None else now
+            if self._should_stop(now):
+                # End at the last frame actually written, not the tick time.
+                self._stop_clip(last)
+
+    def _close_if_stalled(self, now: float) -> bool:
+        """Close the open clip at its last frame if no frame came for max_gap_s."""
+        if not self.is_recording or self._last_frame_at is None:
+            return False
+        gap = now - self._last_frame_at
+        if gap < self.config.max_gap_s:
+            return False
+        logger.warning("Camera stall: no frame for %.1fs, closing %s at its last frame",
+                       gap, self._clip_path.name if self._clip_path else "clip")
+        self._stop_clip(self._last_frame_at)
+        return True
 
     def _should_stop(self, now: float) -> bool:
         if self._clip_started is not None and now - self._clip_started >= self.config.max_clip_s:
@@ -296,6 +337,7 @@ class EventRecorder:
         self._clip_path = None
         self._clip_started = None
         self._last_trigger_at = None
+        self._last_frame_at = None
         self._peak_confidence = 0.0
         self._frames_written = 0
 

@@ -185,3 +185,126 @@ class TestOutput:
         rec.process(_frame(), [_det()], now=0.0)   # must not raise
 
         assert not rec.is_recording
+
+
+class TestCameraStall:
+    """
+    Node B, 2026-12-01: primary_human_20261201_235255.mp4 reported
+    duration_s 3708 with 77 frames. The camera stopped delivering frames
+    mid-clip; every stop check ran inside process(), which only runs on a
+    frame, so the clip stayed open for the whole stall and was closed by
+    max_clip_s when frames came back an hour later.
+    """
+
+    @pytest.fixture
+    def rec(self, tmp_path):
+        return EventRecorder(
+            RecorderConfig(pre_roll_s=1.0, post_roll_s=2.0, max_clip_s=120.0,
+                           max_gap_s=3.0, fps=10, output_dir=tmp_path),
+            camera_name="front",
+        )
+
+    def _record_one_second(self, rec):
+        for i in range(11):                      # t = 0.0 .. 1.0, triggering
+            rec.process(_frame(i), [_det()], now=i * 0.1)
+
+    def test_frames_resuming_after_a_stall_close_the_clip_at_the_last_frame(self, rec):
+        self._record_one_second(rec)
+
+        rec.process(_frame(), [], now=3708.0)    # camera comes back an hour later
+
+        assert not rec.is_recording
+        clip = rec.recent_clips()[0]
+        assert clip["duration_s"] == pytest.approx(1.0)
+        assert clip["frames"] == 11
+
+    def test_a_trigger_after_a_stall_starts_a_new_clip(self, rec):
+        self._record_one_second(rec)
+
+        rec.process(_frame(), [_det()], now=3708.0)
+
+        assert rec.is_recording                  # the new event is recorded
+        assert len(rec.recent_clips()) == 1      # the stalled clip was closed
+        assert rec.recent_clips()[0]["duration_s"] == pytest.approx(1.0)
+
+    def test_tick_closes_a_clip_when_no_frames_arrive_at_all(self, rec):
+        """A camera that never comes back must not hold the clip open."""
+        self._record_one_second(rec)
+
+        rec.tick(now=5.0)                        # 4 s since the last frame
+
+        assert not rec.is_recording
+        assert rec.recent_clips()[0]["duration_s"] == pytest.approx(1.0)
+
+    def test_tick_leaves_a_live_clip_alone(self, rec):
+        self._record_one_second(rec)
+
+        rec.tick(now=2.5)                        # 1.5 s gap, under max_gap_s
+
+        assert rec.is_recording
+
+    def test_tick_closes_a_clip_past_post_roll(self, rec):
+        """Detections stop while frames also stop: post-roll still applies."""
+        self._record_one_second(rec)
+        rec.process(_frame(), [], now=1.5)
+
+        rec.tick(now=3.2)                        # 2.2 s after last trigger
+
+        assert not rec.is_recording
+
+    def test_tick_when_idle_is_a_no_op(self, rec):
+        rec.tick(now=100.0)
+
+        assert not rec.is_recording
+        assert rec.recent_clips() == []
+
+    def test_max_clip_length_still_splits_a_long_event(self, rec):
+        for i in range(1250):                    # 125 s at 10 fps, always triggering
+            rec.process(_frame(), [_det()], now=i * 0.1)
+
+        first = rec.recent_clips()[-1]
+        assert first["duration_s"] == pytest.approx(120.0, abs=0.2)
+
+
+class TestWorkerClosesStalledClips:
+    """End to end through the real capture loop with a camera that stalls."""
+
+    def test_clip_closes_while_the_camera_is_still_stalled(self, tmp_path):
+        import time as _time
+
+        from src.detection.worker import DetectionWorker
+
+        class _StallingCamera:
+            """Delivers frames for 0.3 s, then returns None forever."""
+            is_initialized = False
+
+            def initialize(self):
+                self.is_initialized = True
+                self.t0 = _time.time()
+                return True
+
+            def get_frame_array(self):
+                _time.sleep(0.01)
+                return _frame() if _time.time() - self.t0 < 0.3 else None
+
+        class _AlwaysHuman:
+            def process_frame(self, frame):
+                return [_det()]
+
+        rec = EventRecorder(
+            RecorderConfig(pre_roll_s=0.1, post_roll_s=5.0, max_gap_s=0.5,
+                           fps=10, output_dir=tmp_path),
+            camera_name="front",
+        )
+        worker = DetectionWorker(_StallingCamera(), _AlwaysHuman(), recorder=rec)
+        worker.start()
+        try:
+            deadline = _time.time() + 3.0
+            while _time.time() < deadline and not rec.recent_clips():
+                _time.sleep(0.05)
+        finally:
+            worker.stop()
+
+        clips = rec.recent_clips()
+        assert clips, "stalled clip was never closed"
+        assert clips[0]["duration_s"] < 0.5      # ends at the last real frame

@@ -117,6 +117,13 @@ class DetectionWorker:
         while not self._stop.is_set():
             frame = self.camera.get_frame_array()
             if frame is None:
+                # A stalled camera delivers no frames, and process() only
+                # runs on a frame; tick() closes an open clip anyway.
+                if self.recorder is not None:
+                    try:
+                        self.recorder.tick()
+                    except Exception as exc:
+                        logger.warning("Recorder tick failed: %s", exc)
                 time.sleep(0.01)
                 continue
             with self._lock:
