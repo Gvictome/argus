@@ -73,7 +73,7 @@ own, coco = np.load(d / "own.npz"), np.load(d / "coco.npz")
 cte, ote = coco["split"] == "test", own["split"] == "test"
 tests = {"coco": (coco["emb"][cte], coco["y"][cte], coco["group"][cte]),
          "own": (own["emb"][ote], own["yolo"][ote], own["block"][ote])}
-_, _, Xv, yv = load_data("own", str(d))
+_, _, Xv, yv = load_data("own", str(d))[:4]  # client.py >= 12-01 also returns the filter info
 out = {"valN": int(len(yv)), "tests": {k: np.bincount(v[1], minlength=4).tolist() for k, v in tests.items()},
        "models": {}}
 for name in sys.argv[1:]:
