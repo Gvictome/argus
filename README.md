@@ -47,10 +47,11 @@ OpenCV camera or video file.
 
 ```bash
 git clone https://github.com/Gvictome/argus.git && cd argus
-git checkout feat/threat-detection
+git checkout main                                      # GitHub default branch (master) is the older Prometheus code
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv/Scripts/activate
 pip install -r requirements.txt
 python scripts/fetch_models.py                         # threat-model weights
+curl -L --create-dirs -o media/vtest.avi https://github.com/opencv/opencv/raw/4.x/samples/data/vtest.avi   # demo clip (media/ is git-ignored)
 
 ./scripts/run_node.sh                                  # on the Pi
 python scripts/mock_demo.py --reset                    # anywhere, against media/vtest.avi

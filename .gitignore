@@ -108,3 +108,9 @@ deploy/node.env
 # Ultralytics weights fetched by scripts/compare_detectors.py
 /yolo11n.pt
 /yolo26n.pt
+
+# Local tool and crash leftovers (Git Bash crash dumps, agent/browser state, hand backups)
+*.stackdump
+.claude/
+.playwright-mcp/
+*.bak-*
