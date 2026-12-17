@@ -1,0 +1,2 @@
+{"_comment": "Option 2: each node trains on its full V2 slice + chunk k (the fresh part). Gate unchanged (COCO vs previous V2 round).",
+ "data": "full_plus_chunk", "refuse_stale_clients": true}

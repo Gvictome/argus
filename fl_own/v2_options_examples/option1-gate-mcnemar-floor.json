@@ -1,0 +1,2 @@
+{"_comment": "Option 1, floor variant: COCO must not be significantly worse than base (exact McNemar on the 600 crops).",
+ "gate": "truth_dev", "coco_floor_mode": "mcnemar", "refuse_stale_clients": true}

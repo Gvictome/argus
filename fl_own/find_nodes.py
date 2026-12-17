@@ -30,7 +30,8 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 HERE = Path(__file__).resolve().parent
-CONFIG_FILE = HERE / "live_runner.config.json"
+from argus_paths import RUNNER_CONFIG  # noqa: E402
+CONFIG_FILE = RUNNER_CONFIG  # ARGUS_RUNNER_CONFIG, else next to this file
 KNOWN_HOSTS = Path.home() / ".ssh" / "known_hosts"
 SSH_KEY = str(Path.home() / ".ssh" / "id_ed25519_argus")  # replaced by the config's ssh_key when set
 # Public SSH host keys of the nodes ("A ssh-ed25519 AAAA..."), taken at home on 2026-11-29 and

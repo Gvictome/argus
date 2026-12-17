@@ -31,8 +31,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from common import CLASSES  # noqa: E402
 
-DEFAULT_LIVE = Path(r"C:\Users\colab\ARGUS\fl-own\live")
-DEFAULT_ROUND1 = Path(r"C:\Users\colab\ARGUS\fl-own\saved\round1-fedavg-distill10\global.npz")
+from argus_paths import FL_OWN, ROUND1  # noqa: E402
+DEFAULT_LIVE = FL_OWN / "live"
+DEFAULT_ROUND1 = ROUND1 / "global.npz"
 NODES = ("A", "B", "C")
 MIN_CLASS_N = 10            # fewer test examples than this: no verdict for that class
 PERSON_DRIFT_CROPS = 5      # more extra "person" predictions than this counts as drift

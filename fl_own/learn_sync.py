@@ -26,9 +26,10 @@ from pathlib import Path
 import numpy as np
 
 CONSOLE = "http://10.0.0.139:3004/api/fl/learn"
-TOKEN_FILE = Path(r"C:\Users\colab\ARGUS\round2\runner-token.txt")
-KEY = r"C:\Users\colab\.ssh\id_ed25519_argus"
-FL = Path(r"C:\Users\colab\ARGUS\fl-own")
+from argus_paths import FL_OWN, SECRETS, SSH_KEY  # noqa: E402
+TOKEN_FILE = SECRETS / "runner-token.txt"
+KEY = str(SSH_KEY)
+FL = FL_OWN
 ROUND1 = FL / "saved" / "round1-fedavg-distill10"
 COMPARE = FL / "compare"
 NODES = {"A": "admin@10.0.0.140", "B": "admin@10.0.0.128", "C": "argus3@10.0.0.139"}

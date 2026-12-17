@@ -25,20 +25,21 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 sys.path.insert(0, str(HERE))
 from round_report import verdict  # noqa: E402
+from argus_paths import FL_OWN, ROUND1, RUNNER_CONFIG, SECRETS, SSH_KEY  # noqa: E402
 
 # Network addresses (and optional paths) live in live_runner.config.json next to this
 # file, so a new site (e.g. FAU) only means editing that file. Missing keys fall back
 # to these home defaults, so with no config file the runner behaves exactly as before.
-CONFIG_FILE = HERE / "live_runner.config.json"
+CONFIG_FILE = RUNNER_CONFIG  # ARGUS_RUNNER_CONFIG, else next to this file
 DEFAULTS = {
     "console_url": "http://10.0.0.139:3004/api/fl/live/runner",
     "flower_server": "10.0.0.99:8080",
     "nodes": {"A": "admin@10.0.0.140", "B": "admin@10.0.0.128", "C": "argus3@10.0.0.139"},
-    "token_file": r"C:\Users\colab\ARGUS\round2\runner-token.txt",
-    "ssh_key": r"C:\Users\colab\.ssh\id_ed25519_argus",
-    "server_python": r"C:\Users\colab\ARGUS\fl-server-venv\Scripts\python.exe",
-    "start_model": r"C:\Users\colab\ARGUS\fl-own\saved\round1-fedavg-distill10\global.npz",
-    "live_dir": r"C:\Users\colab\ARGUS\fl-own\live",
+    "token_file": str(SECRETS / "runner-token.txt"),
+    "ssh_key": str(SSH_KEY),
+    "server_python": sys.executable,
+    "start_model": str(ROUND1 / "global.npz"),
+    "live_dir": str(FL_OWN / "live"),
 }
 
 

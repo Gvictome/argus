@@ -1,0 +1,2 @@
+{"_comment": "Option 3 as literally stated: round 4 only restarts from base, chunk 4 only. NOTE: on chunk 4 alone B and C keep epoch 0 (laptop check), so this does not give 'all three nodes training'.",
+ "start_from_base_at_round": 4, "refuse_stale_clients": true}

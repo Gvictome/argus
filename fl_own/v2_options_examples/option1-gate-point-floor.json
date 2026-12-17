@@ -1,0 +1,2 @@
+{"_comment": "Option 1 (amendment 2026-12-06 ~3:30 PM): advance on the DEV truth rule vs round 1; COCO floor = base 88.0 (point); COCO classes watched.",
+ "gate": "truth_dev", "coco_floor_mode": "point", "coco_floor": 0.88, "refuse_stale_clients": true}

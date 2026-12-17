@@ -1,0 +1,2 @@
+{"_comment": "Options 2+3: round 4 restarts from base on full V2 slice + chunk 4 (the A fix: a ~390-430 crop val split); later rounds continue from the head on full slice + chunk k.",
+ "start_from_base_at_round": 4, "data": "full_plus_chunk", "refuse_stale_clients": true}

@@ -1,0 +1,2 @@
+{"_comment": "Options 1b+2: DEV truth gate with McNemar COCO floor vs base; full V2 slice + chunk k; continue from r1v2.",
+ "gate": "truth_dev", "coco_floor_mode": "mcnemar", "data": "full_plus_chunk", "refuse_stale_clients": true}

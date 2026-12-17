@@ -1,0 +1,3 @@
+{"_comment": "Amendment Sun 12-06 ~5 PM (rounds 6-7): gate option 1 (DEV truth rule vs round 1, no truth class worse, COCO point floor 88.0 = base, COCO per class as watch); r5v2 retro-accepted as chain head (post hoc, see FAIR ITERATION PROTOCOL.md); full V2 slice + chunk k; recipe unchanged. Previous file: v2_options.json.bak-20261206-pm.",
+ "gate": "truth_dev", "coco_floor_mode": "point", "coco_floor": 0.88,
+ "data": "full_plus_chunk", "retro_accept_rounds": [5], "start_from_base_at_round": 4, "refuse_stale_clients": true}

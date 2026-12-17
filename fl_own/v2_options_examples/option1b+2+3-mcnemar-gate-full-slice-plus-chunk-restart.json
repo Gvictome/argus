@@ -1,0 +1,2 @@
+{"_comment": "Options 1b+2+3: round 4 restarts from base; full V2 slice + chunk k; DEV truth gate with McNemar COCO floor vs base.",
+ "gate": "truth_dev", "coco_floor_mode": "mcnemar", "data": "full_plus_chunk", "start_from_base_at_round": 4, "refuse_stale_clients": true}
