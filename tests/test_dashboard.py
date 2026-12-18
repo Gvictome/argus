@@ -121,3 +121,26 @@ class TestPageContents:
 
     def test_has_a_viewport_for_phones(self, page):
         assert 'name="viewport"' in page
+
+    def test_has_a_swipe_view(self, page):
+        """The swipe labeling view: queue, generate, keys, and the review it posts."""
+        assert 'id="tabSwipe"' in page and 'id="viewSwipe"' in page
+        for path in ("/api/federated/swipe/queue", "/api/federated/suggestions/generate",
+                     '"/api/events/" + card.n + "/label"'):
+            assert path in page, f"swipe view never calls {path}"
+        assert 'source: "swipe"' in page
+        assert "suggested_label: s.label" in page and "suggested_source: s.source" in page
+        assert '"ArrowRight"' in page and '"ArrowLeft"' in page
+        assert "pointerdown" in page, "no drag/touch swipe"
+
+    def test_swipe_review_never_uses_confirm(self, page):
+        """confirm cannot carry a review (422); the swipe view must send correct."""
+        swipe = page[page.index("Swipe view."):]
+        assert 'action: "confirm"' not in swipe
+        assert 'action: "correct"' in swipe
+
+    def test_swipe_guards_against_unseen_labels(self, page):
+        """Held keys and stale refills must not label a card nobody looked at."""
+        assert "e.repeat" in page, "a held arrow key would label the next cards"
+        assert "mine !== sw.seq" in page, "an older queue response could replace the deck"
+        assert "isDecided(c.n)" in page, "a refill could re-show a saved card"

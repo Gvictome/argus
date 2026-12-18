@@ -135,6 +135,57 @@ async def generate(body: GenerateSuggestionsRequest, request: Request):
         None if version == "untrained" else version, set(body.exclude))
 
 
+SWIPE_QUEUE_MAX = 200
+
+
+def _swipe_order(s: dict) -> tuple:
+    """Least sure first; rule-only suggestions (no uncertainty) after, newest first."""
+    u = s.get("uncertainty")
+    return (u is None, -(u or 0.0), -int(s.get("n") or 0))
+
+
+def _parse_exclude(raw: str) -> set:
+    try:
+        return {int(p) for p in raw.split(",") if p.strip()}
+    except ValueError as exc:
+        raise HTTPException(422, "exclude must be comma-separated event numbers") from exc
+
+
+@router.get("/api/federated/swipe/queue", tags=["Federated"])
+async def swipe_queue(request: Request, limit: int = 20, exclude: str = ""):
+    """The dashboard's swipe deck: current suggestions joined to their events.
+
+    Read-only. One card per unreviewed event that has a suggestion, least
+    sure first, carrying what the card shows (still, clip, class) so the
+    page needs one request per refill instead of one per event. `exclude`
+    holds events the page skipped or just decided, so they never take a
+    card's place in the batch.
+    """
+    from src.api.dashboard_routes import _event_from_row
+
+    st = _store(request)
+    head = getattr(request.app.state, "fl_head", None)
+    keeper = getattr(request.app.state, "clip_keeper", None)
+    skip = _parse_exclude(exclude)
+    current = _suggestion_store(st).current(st)
+    rows = {r.get("n"): r for r in list(st._rows)}
+    open_ = [s for s in current["suggestions"] if s["n"] in rows]
+    ordered = sorted((s for s in open_ if s["n"] not in skip), key=_swipe_order)
+    limit = max(1, min(int(limit), SWIPE_QUEUE_MAX))
+    cards = []
+    for s in ordered[:limit]:
+        ev = _event_from_row(rows[s["n"]], head, keeper)
+        cards.append({
+            "n": s["n"], "cls": ev["cls"], "zone": ev["zone"], "node": ev["node"],
+            "ts": ev["ts"], "snapshot": ev["snapshot"], "clip": ev["clip"],
+            "suggestion": {k: s.get(k) for k in (
+                "label", "source", "confidence", "uncertainty",
+                "rule_label", "model_label", "disagree")},
+        })
+    return {"remaining": len(open_), "generated_at": current["generated_at"],
+            "labels": list(LABEL_NAMES), "cards": cards}
+
+
 # ============================================================================
 # Swipe console: active learning scores and confident auto-labels
 # ============================================================================

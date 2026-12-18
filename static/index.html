@@ -74,6 +74,45 @@
   button { background:var(--accent); color:#04121f; border:0; border-radius:6px;
            padding:8px 14px; font-weight:600; cursor:pointer; margin-top:10px; }
   button.ghost { background:transparent; color:var(--muted); border:1px solid var(--line); }
+  /* Tabs and the swipe view */
+  nav.tabs { display:flex; gap:6px; }
+  nav.tabs button { margin:0; padding:6px 14px; font-size:12px; background:transparent;
+                    color:var(--muted); border:1px solid var(--line); }
+  nav.tabs button.on { background:var(--accent); color:#04121f; border-color:var(--accent); }
+  .hidden { display:none !important; }
+  #viewSwipe { padding:16px; display:grid; grid-template-columns:minmax(0,1fr) 340px; gap:16px; }
+  @media (max-width:1000px) { #viewSwipe { grid-template-columns:1fr; padding:10px; } }
+  .sw-bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:10px 14px;
+            border-bottom:1px solid var(--line); }
+  .sw-bar input { width:160px; margin:0; }
+  .sw-bar button { margin:0; }
+  .sw-count { font-size:22px; font-weight:700; font-variant-numeric:tabular-nums; }
+  #swCard { position:relative; touch-action:pan-y; user-select:none; transition:transform .18s ease; }
+  #swCard.dragging { transition:none; }
+  #swMedia { background:#000; min-height:240px; display:flex; align-items:center; justify-content:center; }
+  #swMedia img, #swMedia video { width:100%; max-height:60vh; object-fit:contain; display:block; }
+  #swMedia .empty { color:var(--muted); }
+  .sw-hint { position:absolute; top:14px; padding:6px 12px; border-radius:8px; font-weight:700;
+             letter-spacing:.08em; text-transform:uppercase; opacity:0; pointer-events:none; }
+  #swHintL { left:14px; color:var(--warn); border:2px solid var(--warn); }
+  #swHintR { right:14px; color:var(--ok); border:2px solid var(--ok); }
+  .sw-sugg { padding:12px 14px; display:grid; gap:4px; }
+  .sw-sugg .big { font-size:20px; font-weight:700; }
+  .sw-sugg .big.anom { color:var(--danger); }
+  .sw-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; padding:0 14px 12px; }
+  .sw-actions button { margin:0; padding:14px; font-size:15px; }
+  #swFlip { background:#2a2110; color:var(--warn); border:1px solid #5b4413; }
+  #swAccept { background:#0f2419; color:var(--ok); border:1px solid #1d5b3c; }
+  .sw-pick { display:flex; flex-wrap:wrap; gap:6px; padding:0 14px 14px; }
+  .sw-pick button { margin:0; padding:6px 10px; font-size:12px; background:var(--panel-2);
+                    color:var(--text); border:1px solid var(--line); }
+  .sw-pick button.cur { border-color:var(--accent); }
+  button:disabled { opacity:.45; cursor:default; }
+  #swMsg { padding:8px 14px; font-size:12px; color:var(--muted); min-height:30px; }
+  #swMsg.err { color:var(--danger); }
+  ul.done { list-style:none; margin:0; padding:0; max-height:60vh; overflow:auto; }
+  ul.done li { padding:8px 12px; border-bottom:1px solid var(--line); font-size:12px; }
+  kbd { background:var(--panel-2); border:1px solid var(--line); border-radius:4px; padding:1px 5px; font-size:11px; }
 </style>
 </head>
 <body>
@@ -82,6 +121,10 @@
     <h1>ARGUS</h1>
     <div class="sub" id="nodeName">Live monitor</div>
   </div>
+  <nav class="tabs" aria-label="Views">
+    <button id="tabLive" class="on" type="button">Live</button>
+    <button id="tabSwipe" type="button">Swipe</button>
+  </nav>
   <div class="badges">
     <span class="badge" id="bConn"><i class="dot"></i><span id="connText">Connecting</span></span>
     <span class="badge" id="bFps">-- FPS</span>
@@ -91,7 +134,7 @@
   </div>
 </header>
 
-<main>
+<main id="viewLive">
   <section class="card">
     <h2>Live feed</h2>
     <div id="videoWrap">
@@ -115,6 +158,43 @@
     <div class="empty" id="evEmpty">No events yet — walk in front of the camera.</div>
   </section>
 </main>
+
+<div id="viewSwipe" class="hidden">
+  <section class="card">
+    <h2>Swipe labels <span class="sub">one unreviewed event at a time</span></h2>
+    <div class="sw-bar">
+      <div><div class="sub">Remaining</div><div class="sw-count" id="swRemaining">--</div></div>
+      <label class="sub">Reviewer <input id="swReviewer" placeholder="Your name" autocomplete="off"></label>
+      <button class="ghost" id="swGenerate" type="button">Generate suggestions</button>
+      <button class="ghost" id="swReload" type="button">Reload</button>
+    </div>
+    <div id="swCard">
+      <span class="sw-hint" id="swHintL">Flip</span>
+      <span class="sw-hint" id="swHintR">Accept</span>
+      <div id="swMedia"><div class="empty">Loading…</div></div>
+      <div class="sw-sugg">
+        <div class="sub" id="swEvent"></div>
+        <div class="sub">Machine suggestion</div>
+        <div class="big" id="swLabel">--</div>
+        <div class="sub" id="swScore"></div>
+      </div>
+      <div class="sw-actions">
+        <button id="swFlip" type="button">&larr; Flip</button>
+        <button id="swAccept" type="button">Accept &rarr;</button>
+      </div>
+      <div class="sw-pick" id="swPick"></div>
+    </div>
+    <div id="swMsg"></div>
+  </section>
+  <section class="card">
+    <h2>Saved this session <span class="sub" id="swDoneCount"></span></h2>
+    <div class="sub" style="padding:10px 12px;">
+      <kbd>&rarr;</kbd> accept &nbsp; <kbd>&larr;</kbd> flip &nbsp; <kbd>1</kbd>-<kbd>5</kbd> pick a label &nbsp; <kbd>S</kbd> skip.
+      On a phone, drag the card right or left.
+    </div>
+    <ul class="done" id="swDone"></ul>
+  </section>
+</div>
 
 <dialog id="loginDlg">
   <form method="dialog" id="loginForm">
@@ -267,6 +347,349 @@
     get("/api/events?limit=25").then(renderEvents).catch(function () {});
   }
 
+  // ---------------------------------------------------------------------
+  // Swipe view. A person accepts, flips or picks a label for one machine
+  // suggestion at a time. Every decision is posted as a reviewed label with
+  // source "swipe" and the suggestion that was on screen, so the node keeps
+  // who decided what (src/federated/store.py human_prov). A suggestion never
+  // becomes a label unless a person acts on it here.
+  // ---------------------------------------------------------------------
+  var SW_BATCH = 20, SW_REFILL_AT = 3, SW_DRAG_PX = 90;
+  var REVIEWER_KEY = "argus_swipe_reviewer";
+  var DEFAULT_LABELS = ["routine_person", "routine_vehicle", "routine_animal",
+                        "routine_package", "anomaly"];
+  // decided: events saved this session, kept out of every later refill so a
+  // refill that left the server before a save landed cannot show one again.
+  // seq: only the newest queue request may replace the deck.
+  var SW_DECIDED_KEEP = 100;
+  var sw = { deck: [], labels: DEFAULT_LABELS, remaining: 0, skipped: {},
+             decided: [], seq: 0, busy: false, loaded: false, done: 0 };
+
+  function isDecided(n) { return sw.decided.indexOf(n) >= 0; }
+  function markDecided(n) {
+    sw.decided.push(n);
+    if (sw.decided.length > SW_DECIDED_KEEP) { sw.decided.shift(); }
+  }
+
+  function post(path, body) {
+    var h = headers();
+    h["Content-Type"] = "application/json";
+    return fetch(path, { method: "POST", headers: h, body: JSON.stringify(body) })
+      .then(function (r) {
+        if (r.status === 401) { el("loginDlg").showModal(); throw new Error("Sign in first"); }
+        return r.json().catch(function () { return {}; }).then(function (data) {
+          if (!r.ok) {
+            var e = new Error(typeof data.detail === "string" ? data.detail : path + " " + r.status);
+            e.status = r.status;
+            throw e;
+          }
+          return data;
+        });
+      });
+  }
+
+  function withToken(url) {
+    if (!url) { return url; }
+    return token() ? url + (url.indexOf("?") < 0 ? "?" : "&") + "token=" + encodeURIComponent(token()) : url;
+  }
+
+  function pretty(label) {
+    if (label === "anomaly") { return "Anomaly"; }
+    return "Routine " + String(label || "").replace("routine_", "");
+  }
+
+  function swMsg(text, isErr) {
+    var m = el("swMsg");
+    m.textContent = text || "";
+    m.className = isErr ? "err" : "";
+  }
+
+  // Left swipe: the opposite call. An anomaly suggestion becomes routine for
+  // the detected class; a routine one becomes an anomaly.
+  function flipOf(card) {
+    if (card.suggestion.label !== "anomaly") { return "anomaly"; }
+    var routine = "routine_" + card.cls;
+    return sw.labels.indexOf(routine) >= 0 ? routine : "routine_person";
+  }
+
+  function current() { return sw.deck.length ? sw.deck[0] : null; }
+
+  function setButtons(enabled) {
+    ["swFlip", "swAccept"].forEach(function (id) { el(id).disabled = !enabled; });
+    Array.prototype.forEach.call(el("swPick").children, function (b) { b.disabled = !enabled; });
+  }
+
+  function renderPicker(card) {
+    var pick = el("swPick");
+    pick.replaceChildren();
+    sw.labels.forEach(function (label, i) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.textContent = (i + 1) + " " + pretty(label);
+      if (card && label === card.suggestion.label) { b.className = "cur"; }
+      b.addEventListener("click", function () { decide(label); });
+      pick.appendChild(b);
+    });
+  }
+
+  function renderMedia(card) {
+    var media = el("swMedia");
+    media.replaceChildren();
+    if (card.clip) {
+      var v = document.createElement("video");
+      v.src = withToken(card.clip);
+      v.controls = true; v.muted = true; v.autoplay = true; v.loop = true;
+      v.setAttribute("playsinline", "");
+      if (card.snapshot) { v.poster = withToken(card.snapshot); }
+      media.appendChild(v);
+    } else if (card.snapshot) {
+      var img = document.createElement("img");
+      img.alt = "Event " + card.n;
+      img.src = withToken(card.snapshot);
+      img.draggable = false;
+      img.onerror = function () { media.replaceChildren(emptyNote("Still not found for this event")); };
+      media.appendChild(img);
+    } else {
+      media.appendChild(emptyNote("No still or clip saved for this event"));
+    }
+  }
+
+  function emptyNote(text) {
+    var d = document.createElement("div");
+    d.className = "empty";
+    d.textContent = text;
+    return d;
+  }
+
+  function renderSwipe() {
+    var card = current();
+    el("swRemaining").textContent = String(sw.remaining);
+    resetDrag();
+    if (!card) {
+      el("swMedia").replaceChildren(emptyNote(sw.loaded
+        ? "Nothing left to review. Press Generate suggestions to queue new events."
+        : "Loading…"));
+      el("swEvent").textContent = "";
+      el("swLabel").textContent = "--";
+      el("swLabel").className = "big";
+      el("swScore").textContent = "";
+      renderPicker(null);
+      setButtons(false);
+      return;
+    }
+    var s = card.suggestion;
+    renderMedia(card);
+    el("swEvent").textContent = "Event #" + card.n + " · " + card.cls + " · " + card.zone +
+      " · " + card.node + " · " + new Date(card.ts).toLocaleString();
+    el("swLabel").textContent = pretty(s.label);
+    el("swLabel").className = "big" + (s.label === "anomaly" ? " anom" : "");
+    var score = [];
+    score.push(s.confidence !== null && s.confidence !== undefined
+      ? "confidence " + Math.round(s.confidence * 100) + "%" : "no model score (rule only)");
+    if (s.uncertainty !== null && s.uncertainty !== undefined) {
+      score.push("uncertainty " + s.uncertainty.toFixed(2));
+    }
+    if (s.disagree) { score.push("rule and model disagree"); }
+    score.push("by " + s.source);
+    el("swScore").textContent = score.join(" · ");
+    el("swFlip").textContent = "\u2190 Flip to " + pretty(flipOf(card));
+    el("swAccept").textContent = "Accept " + pretty(s.label) + " \u2192";
+    renderPicker(card);
+    setButtons(!sw.busy);
+  }
+
+  function loadQueue() {
+    var mine = ++sw.seq;
+    var exclude = Object.keys(sw.skipped).concat(sw.decided.map(String));
+    var url = "/api/federated/swipe/queue?limit=" + SW_BATCH +
+      (exclude.length ? "&exclude=" + exclude.join(",") : "");
+    return get(url).then(function (data) {
+      if (mine !== sw.seq) { return; }  // a newer request owns the deck
+      sw.loaded = true;
+      sw.labels = data.labels && data.labels.length ? data.labels : DEFAULT_LABELS;
+      // The server may not have seen a save that landed after this
+      // request left: those cards are dropped and not counted.
+      sw.deck = data.cards.filter(function (c) { return !isDecided(c.n) && !sw.skipped[c.n]; });
+      var stale = data.cards.length - sw.deck.length;
+      sw.remaining = Math.max(0, data.remaining - stale);
+      renderSwipe();
+      if (!sw.deck.length && sw.remaining > 0) {
+        swMsg("Every event left was skipped. Press Reload to see the skipped ones again.");
+      }
+    }).catch(function (e) {
+      if (mine !== sw.seq) { return; }
+      sw.loaded = true;
+      renderSwipe();
+      swMsg("Could not load the queue: " + e.message, true);
+    });
+  }
+
+  function addDone(card, label, prov) {
+    sw.done += 1;
+    el("swDoneCount").textContent = sw.done + " saved";
+    var li = document.createElement("li");
+    var accepted = label === card.suggestion.label;
+    li.textContent = "#" + card.n + " " + pretty(label) + " · " +
+      (accepted ? "accepted" : "changed from " + pretty(card.suggestion.label)) +
+      " · source " + (prov && prov.source) + " · via " + (prov && prov.via);
+    el("swDone").prepend(li);
+  }
+
+  function decide(label) {
+    var card = current();
+    if (!card || sw.busy) { return; }
+    var reviewer = el("swReviewer").value.trim();
+    if (!reviewer) {
+      swMsg("Type your name in Reviewer first, so the label says who decided it.", true);
+      el("swReviewer").focus();
+      return;
+    }
+    var s = card.suggestion;
+    var body = {
+      action: "correct",
+      label: label,
+      review: {
+        kind: label === s.label ? "accept" : "correct",
+        suggested_label: s.label,
+        suggested_source: s.source,
+        via: "swipe:dashboard",
+        reviewer: reviewer,
+        source: "swipe"
+      }
+    };
+    sw.busy = true;
+    setButtons(false);
+    swMsg("Saving #" + card.n + "…");
+    post("/api/events/" + card.n + "/label", body).then(function (res) {
+      markDecided(card.n);
+      addDone(card, label, res.provenance);
+      swMsg("Saved #" + card.n + " as " + pretty(res.label) + ".");
+      next(true);
+    }).catch(function (e) {
+      if (e.status === 409 || e.status === 404) {
+        markDecided(card.n);
+        swMsg("#" + card.n + " was already reviewed or is gone; skipped. (" + e.message + ")", true);
+        next(true);
+      } else {
+        swMsg("Not saved: " + e.message, true);
+        sw.busy = false;
+        renderSwipe();
+      }
+    });
+  }
+
+  function next(saved) {
+    sw.busy = false;
+    sw.deck.shift();
+    if (saved) { sw.remaining = Math.max(0, sw.remaining - 1); }
+    if (sw.deck.length < SW_REFILL_AT) { loadQueue(); } else { renderSwipe(); }
+  }
+
+  function skip() {
+    var card = current();
+    if (!card || sw.busy) { return; }
+    sw.skipped[card.n] = true;
+    swMsg("Skipped #" + card.n + ". It stays in the queue.");
+    next(false);
+  }
+
+  function generate() {
+    var btn = el("swGenerate");
+    btn.disabled = true;
+    swMsg("Generating suggestions…");
+    post("/api/federated/suggestions/generate", { exclude: [] }).then(function (res) {
+      swMsg("Generated " + res.generated + " suggestions (" + res.suggested_anomalies +
+        " anomalies, model " + (res.model || "none: rule only") + ").");
+      sw.skipped = {};
+      return loadQueue();
+    }).catch(function (e) {
+      swMsg("Generate failed: " + e.message, true);
+    }).then(function () { btn.disabled = false; });
+  }
+
+  // Drag (mouse or touch) on the card: right accepts, left flips.
+  var drag = null;
+  function resetDrag() {
+    var c = el("swCard");
+    c.classList.remove("dragging");
+    c.style.transform = "";
+    el("swHintL").style.opacity = 0;
+    el("swHintR").style.opacity = 0;
+  }
+  el("swCard").addEventListener("pointerdown", function (e) {
+    if (!current() || sw.busy || e.target.closest("button, video")) { return; }
+    drag = { x: e.clientX, id: e.pointerId, dx: 0 };
+    el("swCard").classList.add("dragging");
+    el("swCard").setPointerCapture(e.pointerId);
+  });
+  el("swCard").addEventListener("pointermove", function (e) {
+    if (!drag || e.pointerId !== drag.id) { return; }
+    drag.dx = e.clientX - drag.x;
+    el("swCard").style.transform = "translateX(" + drag.dx + "px) rotate(" + (drag.dx / 25) + "deg)";
+    var k = Math.min(1, Math.abs(drag.dx) / SW_DRAG_PX);
+    el("swHintR").style.opacity = drag.dx > 0 ? k : 0;
+    el("swHintL").style.opacity = drag.dx < 0 ? k : 0;
+  });
+  function endDrag(e) {
+    if (!drag || e.pointerId !== drag.id) { return; }
+    var dx = drag.dx;
+    drag = null;
+    resetDrag();
+    var card = current();
+    if (!card) { return; }
+    if (dx >= SW_DRAG_PX) { decide(card.suggestion.label); }
+    else if (dx <= -SW_DRAG_PX) { decide(flipOf(card)); }
+  }
+  el("swCard").addEventListener("pointerup", endDrag);
+  el("swCard").addEventListener("pointercancel", endDrag);
+
+  document.addEventListener("keydown", function (e) {
+    if (el("viewSwipe").classList.contains("hidden")) { return; }
+    // A held key must not label the cards that appear after it: each card
+    // needs its own press.
+    if (e.repeat) { return; }
+    var tag = (e.target && e.target.tagName) || "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.ctrlKey || e.metaKey || e.altKey) { return; }
+    var card = current();
+    if (e.key === "ArrowRight" && card) { e.preventDefault(); decide(card.suggestion.label); }
+    else if (e.key === "ArrowLeft" && card) { e.preventDefault(); decide(flipOf(card)); }
+    else if ((e.key === "s" || e.key === "S") && card) { e.preventDefault(); skip(); }
+    else if (/^[1-9]$/.test(e.key) && card) {
+      var label = sw.labels[Number(e.key) - 1];
+      if (label) { e.preventDefault(); decide(label); }
+    }
+  });
+
+  el("swFlip").addEventListener("click", function () { var c = current(); if (c) { decide(flipOf(c)); } });
+  el("swAccept").addEventListener("click", function () { var c = current(); if (c) { decide(c.suggestion.label); } });
+  el("swGenerate").addEventListener("click", generate);
+  el("swReload").addEventListener("click", function () { sw.skipped = {}; loadQueue(); });
+  el("swReviewer").value = sessionStorage.getItem(REVIEWER_KEY) || "";
+  el("swReviewer").addEventListener("change", function () {
+    sessionStorage.setItem(REVIEWER_KEY, el("swReviewer").value.trim());
+  });
+
+  // Tabs. The live stream is stopped while swiping, so a Pi is not encoding
+  // video nobody is watching. #swipe in the address opens the swipe view.
+  function showView(name) {
+    var swipe = name === "swipe";
+    el("viewLive").classList.toggle("hidden", swipe);
+    el("viewSwipe").classList.toggle("hidden", !swipe);
+    el("tabLive").className = swipe ? "" : "on";
+    el("tabSwipe").className = swipe ? "on" : "";
+    if (swipe) {
+      el("video").removeAttribute("src");
+      loadQueue();
+    } else {
+      startStream();
+    }
+    if (location.hash !== (swipe ? "#swipe" : "")) {
+      history.replaceState(null, "", swipe ? "#swipe" : location.pathname + location.search);
+    }
+  }
+  el("tabLive").addEventListener("click", function () { showView("live"); });
+  el("tabSwipe").addEventListener("click", function () { showView("swipe"); });
+
   el("loginForm").addEventListener("submit", function (e) {
     e.preventDefault();
     fetch("/api/auth/login", {
@@ -279,7 +702,7 @@
         sessionStorage.setItem(TOKEN_KEY, data.token || data.access_token || "");
         el("loginDlg").close();
         el("btnLogout").style.display = "block";
-        startStream();
+        showView(location.hash === "#swipe" ? "swipe" : "live");
         pollStatus();
         pollEvents();
       })
@@ -292,7 +715,7 @@
   });
 
   if (token()) { el("btnLogout").style.display = "block"; }
-  startStream();
+  if (location.hash === "#swipe") { showView("swipe"); } else { startStream(); }
   pollStatus();
   pollEvents();
   setInterval(pollStatus, POLL_MS);

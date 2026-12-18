@@ -217,3 +217,132 @@ def test_auto_label_setting_off_labels_anomaly(tmp_path, monkeypatch):
     out = auto_label(store, RowHead([[0.01, 0.0, 0.0, 0.0, 0.99]]), "fl-r1", 0.95)
     assert out["labelled"] == 1 and out["skipped_anomaly"] == 0
     assert store.by_n(1)["y"] == ANOMALY
+
+
+# --- dashboard swipe view: queue route and the review it posts ---------------
+
+@pytest.fixture
+def swipe_api(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from src.api import dashboard_routes, trial_routes
+    from src.federated import model_state
+    from src.federated.head import FederatedHead
+
+    monkeypatch.setattr(model_state.settings, "DATA_DIR", tmp_path)
+    app = FastAPI()
+    app.include_router(dashboard_routes.router)
+    app.include_router(trial_routes.router)
+    app.state.fl_store = SampleStore(tmp_path / "samples.jsonl")
+    app.state.fl_head = FederatedHead(seed=0)
+    app.state.fl_model_state = None
+    store = app.state.fl_store
+    store.append(vec(0, 1.0))                      # 1: rule says anomaly
+    store.append(vec(1, 0.1))                      # 2: routine vehicle
+    store.append(vec(0, 0.1))                      # 3: routine person
+    store.append(vec(0, 0.1), meta={"synthetic": True})  # 4: never a card
+    return TestClient(app), app
+
+
+def _swipe_review(card, label, reviewer="Gio"):
+    """The body the dashboard's swipe view posts for one decision."""
+    s = card["suggestion"]
+    return {"action": "correct", "label": label, "review": {
+        "kind": "accept" if label == s["label"] else "correct",
+        "suggested_label": s["label"], "suggested_source": s["source"],
+        "via": "swipe:dashboard", "reviewer": reviewer, "source": "swipe"}}
+
+
+def test_swipe_queue_is_empty_until_suggestions_are_generated(swipe_api):
+    client, _ = swipe_api
+    res = client.get("/api/federated/swipe/queue").json()
+    assert res["remaining"] == 0 and res["cards"] == []
+    assert res["labels"] == list(LABEL_NAMES)
+
+
+def test_swipe_queue_joins_suggestions_to_events(swipe_api):
+    client, _ = swipe_api
+    client.post("/api/federated/suggestions/generate", json={})
+    res = client.get("/api/federated/swipe/queue").json()
+    assert res["remaining"] == 3
+    by_n = {c["n"]: c for c in res["cards"]}
+    assert set(by_n) == {1, 2, 3}                   # synthetic row 4 is not a card
+    assert by_n[1]["suggestion"]["label"] == "anomaly"
+    assert by_n[2]["cls"] == "vehicle"
+    assert by_n[2]["suggestion"]["label"] == "routine_vehicle"
+    assert {"snapshot", "clip", "ts", "zone"} <= set(by_n[3])
+
+
+def test_swipe_queue_limit_and_order(swipe_api):
+    client, _ = swipe_api
+    client.post("/api/federated/suggestions/generate", json={})
+    res = client.get("/api/federated/swipe/queue?limit=1").json()
+    assert res["remaining"] == 3 and len(res["cards"]) == 1
+    # Rule-only suggestions have no uncertainty: newest first.
+    assert res["cards"][0]["n"] == 3
+
+
+def test_swipe_order_puts_least_sure_first():
+    from src.api.trial_routes import _swipe_order
+    rows = [{"n": 1, "uncertainty": 0.1}, {"n": 2, "uncertainty": None},
+            {"n": 3, "uncertainty": 0.9}, {"n": 4, "uncertainty": None}]
+    assert [r["n"] for r in sorted(rows, key=_swipe_order)] == [3, 1, 4, 2]
+
+
+def test_swipe_accept_and_flip_land_as_reviewed_swipe_labels(swipe_api):
+    client, app = swipe_api
+    client.post("/api/federated/suggestions/generate", json={})
+    cards = {c["n"]: c for c in client.get("/api/federated/swipe/queue").json()["cards"]}
+
+    # Right swipe: accept the suggestion as it is.
+    res = client.post("/api/events/2/label", json=_swipe_review(cards[2], "routine_vehicle"))
+    assert res.status_code == 200, res.text
+    prov = res.json()["provenance"]
+    assert prov["reviewed"] is True and prov["review"] == "accept"
+    assert prov["origin"] == "machine" and prov["source"] == cards[2]["suggestion"]["source"]
+    assert prov["via"] == "swipe:dashboard" and prov["reviewer"] == "Gio"
+
+    # Left swipe: flip the anomaly suggestion to routine for its class.
+    res = client.post("/api/events/1/label", json=_swipe_review(cards[1], "routine_person"))
+    assert res.status_code == 200, res.text
+    prov = res.json()["provenance"]
+    assert prov["origin"] == "human" and prov["source"] == "swipe"
+    assert prov["review"] == "correct" and prov["suggested_label"] == "anomaly"
+
+    store = app.state.fl_store
+    assert is_reviewed(store.by_n(1)) and is_reviewed(store.by_n(2))
+    after = client.get("/api/federated/swipe/queue").json()
+    assert after["remaining"] == 1 and [c["n"] for c in after["cards"]] == [3]
+
+
+def test_swipe_queue_needs_a_store(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from src.api import trial_routes
+
+    app = FastAPI()
+    app.include_router(trial_routes.router)
+    app.state.fl_store = None
+    assert TestClient(app).get("/api/federated/swipe/queue").status_code == 503
+
+
+def test_swipe_queue_exclude_keeps_skipped_out_of_the_batch(swipe_api):
+    client, _ = swipe_api
+    client.post("/api/federated/suggestions/generate", json={})
+    res = client.get("/api/federated/swipe/queue?limit=1&exclude=3,2").json()
+    assert [c["n"] for c in res["cards"]] == [1]
+    assert res["remaining"] == 3          # skipping is not deciding
+
+
+def test_swipe_queue_rejects_a_bad_exclude(swipe_api):
+    client, _ = swipe_api
+    assert client.get("/api/federated/swipe/queue?exclude=1,x").status_code == 422
+
+
+def test_swipe_queue_ignores_suggestions_for_missing_rows(swipe_api):
+    client, app = swipe_api
+    client.post("/api/federated/suggestions/generate", json={})
+    app.state.fl_store._rows = [r for r in app.state.fl_store._rows if r["n"] != 3]
+    res = client.get("/api/federated/swipe/queue").json()
+    assert res["remaining"] == 2 and 3 not in [c["n"] for c in res["cards"]]
